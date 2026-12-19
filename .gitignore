@@ -1,0 +1,15 @@
+node_modules/
+.DS_Store
+*.log
+server/data/
+dist/
+
+# Go hub signing key
+server-go/*.key
+server-go/hub.key
+
+# Deployment secrets and backups - never commit
+.env
+.env.*
+!deploy/.env.example
+backups/

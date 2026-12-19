@@ -1,0 +1,38 @@
+# Fully separate local database for the minecraft-clone multiplayer server.
+# Deliberately isolated from any other project's database on this machine:
+# its own container name, own named volume, own port (55432, not the
+# standard 5432 - which is already in use by something else on this
+# machine), and its own throwaway local-dev credentials. Nothing here reads
+# from or writes to any pre-existing database.
+#
+# Usage:
+#   cd server
+#   docker compose up -d        # start the database
+#   docker compose down         # stop it (data persists in the named volume)
+#   docker compose down -v      # stop it AND delete all saved data
+#
+# The server (index.js) works fine without this running too - it falls
+# back to the original server/data/world.json file-based save. Start this
+# when you want persistent arcade leaderboards and sturdier world storage.
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: minecraft-clone-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: minecraft_clone
+      POSTGRES_USER: minecraft_clone
+      POSTGRES_PASSWORD: minecraft_clone_local_dev_only
+    ports:
+      - "55432:5432"
+    volumes:
+      - minecraft_clone_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U minecraft_clone -d minecraft_clone"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  minecraft_clone_pgdata:
+    name: minecraft_clone_pgdata

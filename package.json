@@ -1,0 +1,21 @@
+{
+  "name": "minecraft-clone",
+  "version": "1.0.0",
+  "description": "A 3D voxel sandbox game built with Three.js and Vite.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "vite",
+    "server": "node server/index.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "three": "^0.160.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.12"
+  }
+}

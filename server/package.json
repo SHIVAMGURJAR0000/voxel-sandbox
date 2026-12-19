@@ -1,0 +1,22 @@
+{
+  "name": "minecraft-clone-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Authoritative multiplayer server for the voxel sandbox client in ../src. Reuses the client's terrain generation code headlessly for collision/height queries; ships only the seed plus a block-edit diff log over the wire.",
+  "scripts": {
+    "start": "node index.js",
+    "test:abuse": "node abuse.e2e.mjs",
+    "test": "node --test hubLink.test.mjs guard.test.mjs persistence.test.mjs",
+    "registry": "node registry.js",
+    "world:alpha": "node index.js --name=\"Server Alpha\" --id=alpha --port=8083",
+    "world:beta": "node index.js --name=\"Server Beta\" --id=beta --port=8082",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:wipe": "docker compose down -v"
+  },
+  "dependencies": {
+    "pg": "^8.13.1",
+    "ws": "^8.18.0"
+  }
+}

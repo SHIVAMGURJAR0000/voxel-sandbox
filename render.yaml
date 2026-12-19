@@ -1,0 +1,17 @@
+# Render Blueprint: one free web service running everything (see deploy/render.Dockerfile).
+# Database: a free Neon Postgres, whose connection string you paste when Render asks.
+services:
+  - type: web
+    name: voxel-sandbox
+    runtime: docker
+    plan: free
+    region: singapore          # pick the region closest to your players (Neon DB: same region)
+    dockerfilePath: ./deploy/render.Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL      # Neon connection string, e.g. postgresql://user:pass@host/db?sslmode=require
+        sync: false
+      - key: HUB_KEY_B64       # signs logins; generated once by Render and kept
+        generateValue: true

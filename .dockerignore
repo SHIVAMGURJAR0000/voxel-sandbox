@@ -1,0 +1,10 @@
+.git
+**/node_modules
+dist
+server/data
+server-go/*.key
+server-go/hub.key
+.env
+.env.*
+*.log
+PERF_BASELINE.md

@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Minecraft Production Sandbox</title>
+  <link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect width=%2216%22 height=%2216%22 fill=%22%235cb85c%22/><rect y=%2210%22 width=%2216%22 height=%226%22 fill=%22%238b5a2b%22/></svg>" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="hud">
+    <div id="crosshair">+</div>
+    
+    <button id="aiAgentTriggerBtn" class="hud-top-btn">🤖 AI Agent (Key K)</button>
+
+    <div id="statusBars">
+      <div id="hearts"></div>
+      <div id="hunger"></div>
+      <div id="oxygen"></div>
+    </div>
+
+    <div id="targetBlockInfo">Target: <span id="targetBlockName">Air</span></div>
+
+    <div id="stats">
+      <div>FPS: <span id="fps">0</span></div>
+      <div>Pos: <span id="pos">0, 0, 0</span></div>
+      <div>Chunk: <span id="chunk">0, 0</span></div>
+      <div>Chunks: <span id="blocks">0</span></div>
+      <div>Mode: <span id="gameModeText">Survival</span></div>
+      <div id="mpPlayersRow" class="hidden">Players online: <span id="playersOnline">1</span></div>
+    </div>
+
+    <!-- Arcade mode: live kill feed (top-center, auto-fading lines) and a
+         scoreboard (top-right, sorted by kills). Both hidden outside Arcade. -->
+    <div id="arcadeKillFeed" class="hidden"></div>
+    <div id="arcadeScoreboard" class="hidden">
+      <div class="arcade-scoreboard-header">🔫 Arcade</div>
+      <div id="arcadeScoreboardRows"></div>
+    </div>
+
+    <!-- AI Real-Time Execution Status Overlay -->
+    <div id="aiStatusBar" class="hidden">
+      <span class="ai-pulse-dot">●</span>
+      <span id="aiStatusText">AI Agent: Initializing...</span>
+      <button id="cancelAiBtn">Stop AI</button>
+    </div>
+
+    <!-- In-Game AI Companion Chat Log -->
+    <div id="aiChatLogContainer">
+      <div id="aiChatLogHeader">💬 Stevie AI Agent Chat</div>
+      <div id="aiChatLog">
+        <div class="chat-msg system">🤖 Stevie AI Companion Ready! Press <b>K</b> to give a command (e.g. "create a house", "create a farm", "create a pyramid").</div>
+      </div>
+    </div>
+
+    <div id="hotbarContainer">
+      <div id="hotbar"></div>
+    </div>
+
+    <!-- Multiplayer chat: press Enter to open, Enter to send, Esc to cancel -->
+    <input type="text" id="chatInput" class="hidden" maxlength="200" placeholder="Message... (Enter to send, Esc to cancel)" />
+
+    <div id="help">
+      <div><b>WASD</b> move &nbsp; <b>Space</b> jump/swim &nbsp; <b>Shift</b> sprint</div>
+      <div><b>Mouse</b> look &nbsp; <b>Left click</b> mine &nbsp; <b>Right click</b> place</div>
+      <div><b>1-9</b> hotbar slot &nbsp; <b>E</b> inventory &nbsp; <b>K</b> AI Agent &nbsp; <b>R</b> fly &nbsp; <b>F</b> fog</div>
+      <div><b>Esc</b> pause menu</div>
+    </div>
+  </div>
+
+  <div id="underwaterOverlay"></div>
+  <div id="deathFlash"></div>
+
+  <!-- Arcade elimination toast - a quick non-blocking message instead of
+       the full death screen, since Arcade auto-respawns and shouldn't
+       interrupt the pace of the match with a click-through modal. -->
+  <div id="arcadeEliminatedToast" class="hidden"></div>
+
+  <!-- Death Screen -->
+  <div id="deathScreen" class="modal hidden">
+    <div class="menu-window death-window">
+      <h2>💀 You Died</h2>
+      <p id="deathCause">Slain in the dark.</p>
+      <button id="respawnBtn" class="menu-btn danger">Respawn</button>
+    </div>
+  </div>
+
+  <!-- AI Command Modal -->
+  <div id="aiModal" class="modal hidden">
+    <div class="ai-window">
+      <div class="inventory-header">
+        <span>🤖 Autonomous AI Agent Companion</span>
+        <button id="closeAiModalBtn">✕</button>
+      </div>
+      
+      <p class="ai-subtitle">Enter any instruction for your 3D AI companion character to execute in the world!</p>
+
+      <div class="ai-input-group">
+        <input type="text" id="aiPromptInput" placeholder="Type ANY command e.g. 'build a red glass lighthouse', 'create a house', 'dig a quarry pit'..." />
+        <button id="runAiBtn">🚀 Run AI Agent</button>
+      </div>
+
+      <div class="ai-key-group">
+        <label for="aiApiKeyInput">🔑 Gemini LLM API Key (Optional for Unlimited Custom AI Creation):</label>
+        <input type="password" id="aiApiKeyInput" placeholder="Paste Gemini API Key here to enable real-time Gemini LLM creation..." />
+      </div>
+
+      <div class="ai-quick-chips">
+        <span class="chip-label">Quick Actions:</span>
+        <button class="ai-chip" data-cmd="create a house">🏠 Cozy House</button>
+        <button class="ai-chip" data-cmd="create a big house">🏰 Grand Mansion</button>
+        <button class="ai-chip" data-cmd="create a pyramid">🔺 Golden Pyramid</button>
+        <button class="ai-chip" data-cmd="create a farm">🌾 Create Farm</button>
+        <button class="ai-chip" data-cmd="dig a quarry pit">⛏ Dig Pit</button>
+        <button class="ai-chip" data-cmd="build a tower">🏰 Build Tower</button>
+        <button class="ai-chip" data-cmd="plant a forest">🌲 Plant Forest</button>
+        <button class="ai-chip" data-cmd="clear the land">🧹 Clear Land</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Inventory & Crafting Modal -->
+  <div id="inventoryModal" class="modal hidden">
+    <div class="inventory-window">
+      <div class="inventory-header">
+        <span id="inventoryTitle">Crafting & Inventory</span>
+        <button id="closeInventoryBtn">✕</button>
+      </div>
+
+      <!-- Crafting Section -->
+      <div class="crafting-section">
+        <div class="crafting-grid-container">
+          <div class="section-label" id="craftingLabel">Crafting (2x2)</div>
+          <div class="crafting-area">
+            <div id="craftingGrid" class="grid-2x2"></div>
+            <div class="craft-arrow">➔</div>
+            <div id="craftResultSlot" class="item-slot result-slot"></div>
+          </div>
+        </div>
+        <div class="armor-slot-container">
+          <div class="section-label">Armor</div>
+          <div id="armorSlot" class="item-slot armor-slot"></div>
+        </div>
+      </div>
+
+      <!-- Main Storage Inventory (27 slots) -->
+      <div class="inventory-section">
+        <div class="section-label">Inventory Storage</div>
+        <div id="storageGrid" class="grid-9x3"></div>
+      </div>
+
+      <!-- Hotbar Inventory (9 slots) -->
+      <div class="hotbar-section">
+        <div class="section-label">Hotbar</div>
+        <div id="invHotbarGrid" class="grid-9x1"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Furnace Modal -->
+  <div id="furnaceModal" class="modal hidden">
+    <div class="inventory-window furnace-window">
+      <div class="inventory-header">
+        <span>Furnace</span>
+        <button id="closeFurnaceBtn">✕</button>
+      </div>
+      <div class="furnace-area">
+        <div class="furnace-fuel-column">
+          <div id="furnaceInputSlot" class="item-slot"></div>
+          <div class="furnace-flame-track">
+            <div id="furnaceFlame" class="furnace-flame-fill"></div>
+          </div>
+          <div id="furnaceFuelSlot" class="item-slot"></div>
+        </div>
+        <div class="furnace-progress-track">
+          <div id="furnaceProgressFill" class="furnace-progress-fill"></div>
+        </div>
+        <div id="furnaceOutputSlot" class="item-slot result-slot"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Villager Trade Modal -->
+  <div id="villagerModal" class="modal hidden">
+    <div class="inventory-window villager-window">
+      <div class="inventory-header">
+        <span id="villagerTradeName">Villager</span>
+        <button id="closeVillagerBtn">✕</button>
+      </div>
+      <p id="villagerTradeNote" class="villager-note hidden"></p>
+      <div id="villagerTradeRows" class="villager-trade-rows"></div>
+    </div>
+  </div>
+
+  <!-- Pause Menu -->
+  <div id="pauseMenu" class="modal hidden">
+    <div class="menu-window">
+      <h2>Game Paused</h2>
+      <button id="resumeBtn" class="menu-btn">Resume Game</button>
+      <button id="leaveRoomBtn" class="menu-btn secondary hidden">⬅ Leave Room</button>
+      <button id="saveWorldBtn" class="menu-btn">💾 Save World</button>
+      <button id="resetWorldBtn" class="menu-btn danger">🗑 Reset World</button>
+      
+      <div class="menu-setting">
+        <label>Game Mode:</label>
+        <button id="toggleGameModeBtn" class="menu-btn secondary">Survival</button>
+      </div>
+
+      <div class="menu-setting">
+        <label for="sensitivitySliderPause">Mouse sensitivity:</label>
+        <input type="range" id="sensitivitySliderPause" min="0" max="100" value="30" />
+        <span class="sens-value" id="sensitivityValuePause">30%</span>
+      </div>
+
+      <div class="menu-setting">
+        <label for="sfxVolumeSlider">Sound Volume:</label>
+        <input type="range" id="sfxVolumeSlider" min="0" max="100" value="70" />
+      </div>
+
+      <div class="menu-setting">
+        <label for="musicVolumeSlider">Music Volume:</label>
+        <input type="range" id="musicVolumeSlider" min="0" max="100" value="40" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Account / lobby / room screens (src/hub/screens.js): shown first, on top
+       of everything else, while the world generates behind them. "Play solo"
+       hides them and reveals the start screen below, exactly as before. -->
+  <div id="landingScreen">
+    <div id="hubRoot"></div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="startScreen">
+    <div id="startScreenContent">
+      <h1>⛏️ Minecraft Web Sandbox</h1>
+      <p class="subtitle">A complete 3D voxel world with Autonomous AI Companion</p>
+      
+      <div class="start-info">
+        <p>🤖 Autonomous AI Agent companion character (Press K or click AI button)</p>
+        <p>🌍 Infinite procedural terrain, 3D ocean waves, caves & Taj Mahal</p>
+        <p>⛏️ Mine blocks, gather 3D item drops & craft tools (Pickaxes, Tables)</p>
+        <p>🎵 Realistic procedural audio engine & C418-style ambient music</p>
+        <p>🌊 Swimming physics, oxygen bubbles, health & hunger survival</p>
+      </div>
+
+      <div class="mode-select">
+        <button type="button" id="modeSurvivalBtn" class="mode-btn active" data-mode="survival">
+          <span class="mode-icon">🧱</span>
+          <span class="mode-title">Survival</span>
+          <span class="mode-desc">Build, mine, craft, explore</span>
+        </button>
+        <button type="button" id="modeArcadeBtn" class="mode-btn" data-mode="arcade">
+          <span class="mode-icon">🔫</span>
+          <span class="mode-title">Arcade: Gun Fight</span>
+          <span class="mode-desc">Multiplayer PvP arena - pistols &amp; rifles</span>
+        </button>
+      </div>
+
+      <div class="settings-row">
+        <label for="sensitivitySlider">Mouse sensitivity</label>
+        <input type="range" id="sensitivitySlider" min="0" max="100" value="30" />
+        <span class="sens-value" id="sensitivityValue">30%</span>
+      </div>
+      <p class="hint">Tip: you can also change sensitivity mid-game from the pause menu (Esc), or with <b>[</b> / <b>]</b>.</p>
+
+      <div class="mp-settings">
+        <label class="mp-toggle">
+          <input type="checkbox" id="mpModeToggle" />
+          🌐 Join a multiplayer server
+        </label>
+        <div id="mpFields" class="mp-fields hidden">
+          <input type="text" id="mpServerUrl" placeholder="ws://localhost:8081" value="ws://localhost:8081" />
+          <input type="text" id="mpUsername" placeholder="Your name" maxlength="20" />
+        </div>
+        <p id="arcadeHint" class="hint hidden">🔫 Arcade always needs a server (it's PvP) - fill in the address above. Everyone who joins Arcade fights in the same shared arena.</p>
+        <p id="mpStatus" class="mp-status"></p>
+      </div>
+
+      <button id="startBtn">▶ Start Game</button>
+      <p class="hint">Press Enter or click to play</p>
+    </div>
+  </div>
+
+  <!-- Loading Screen -->
+  <div id="loading">
+    <div style="text-align:center">
+      <div class="loading-spinner"></div>
+      <div id="loadingText">Generating world...</div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/hub/screens.js"></script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
