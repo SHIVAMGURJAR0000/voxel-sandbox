@@ -6,7 +6,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { initDb, isAvailable, loadAllWorldEdits, saveAllWorldEdits } from './db.js';
+import { initDb, isAvailable, loadAllWorldEdits, saveAllWorldEdits, loadRoomState, saveRoomState } from './db.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dirname, 'data');
@@ -32,6 +32,15 @@ export class Persistence {
     this.edits = new Map(); // "cx,cz" -> Map("lx,y,lz", blockId)
     this.dirty = false;
     this.usingDb = false;
+    this.state = new Map();      // key -> JSON value (chest contents, bred animals)
+    this.stateChanged = new Set();
+  }
+
+  /** null (or undefined) removes the key. */
+  setState(key, value) {
+    if (value === null || value === undefined) this.state.delete(key);
+    else this.state.set(key, value);
+    this.stateChanged.add(key);
   }
 
   // Must be awaited before use - this class can't load asynchronously in
@@ -48,6 +57,7 @@ export class Persistence {
         this.edits.get(chunk_key).set(block_key, block_id);
       }
       console.log(`[persistence] loaded ${rows.length} block edit(s) from Postgres (server "${this.serverId}")`);
+      for (const { key, value } of await loadRoomState(this.serverId)) this.state.set(key, value);
     } else {
       this.loadFromFile();
     }
@@ -66,6 +76,7 @@ export class Persistence {
         }
         this.edits.set(cKey, map);
       }
+      for (const [key, value] of Object.entries(raw.state || {})) this.state.set(key, value);
       console.log(`[persistence] loaded ${this.edits.size} edited chunk(s) from ${this.worldFile}`);
     } catch (e) {
       console.warn('[persistence] failed to load world.json:', e);
@@ -102,16 +113,25 @@ export class Persistence {
   }
 
   async saveIfDirty() {
-    if (this.ephemeral || !this.dirty) return;
+    if (this.ephemeral || (!this.dirty && this.stateChanged.size === 0)) return;
     if (this.usingDb && isAvailable()) {
-      await saveAllWorldEdits(this.edits, this.serverId);
-      this.dirty = false;
+      if (this.dirty) {
+        this.dirty = false;
+        await saveAllWorldEdits(this.edits, this.serverId);
+      }
+      if (this.stateChanged.size) {
+        const keys = [...this.stateChanged];
+        this.stateChanged.clear();
+        const saved = await saveRoomState(keys.map((k) => [k, this.state.get(k) ?? null]), this.serverId);
+        if (!saved) for (const k of keys) this.stateChanged.add(k);
+      }
       return;
     }
     try {
       mkdirSync(DATA_DIR, { recursive: true });
-      writeFileSync(this.worldFile, JSON.stringify({ edits: this.serialize(), savedAt: Date.now() }));
+      writeFileSync(this.worldFile, JSON.stringify({ edits: this.serialize(), state: Object.fromEntries(this.state), savedAt: Date.now() }));
       this.dirty = false;
+      this.stateChanged.clear();
     } catch (e) {
       console.warn('[persistence] failed to save world.json:', e);
     }

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { BLOCK, isSolid, getBlock } from './blocks.js';
+import { BLOCK, getBlock, collisionBoxes, isWater, DIRS } from './blocks.js';
+import { raycastBlocks } from './raycast.js';
 import { GRAVITY, JUMP_VELOCITY, WATER_LEVEL } from './world.js';
 
 const MAX_DT = 0.05;
+const STEP_HEIGHT = 0.6; // slabs and stairs are walked up; full blocks need a jump
 
 export class Player {
   constructor(camera, world) {
@@ -39,6 +41,11 @@ export class Player {
     this.health = 20;
     this.maxHunger = 20;
     this.hunger = 20;
+    this.exhaustion = 0;
+    this.regenTimer = 0;
+    this.buriedTimer = 0;
+    this.sprinting = false;
+    this.survival = false;
     this.maxOxygen = 20;
     this.oxygen = 20;
     this.isSubmerged = false;
@@ -76,7 +83,7 @@ export class Player {
 
   // Fall/drown/void bypass armor, matching the "environmental, not combat"
   // damage sources - armor only blunts hits from mobs, players, and guns.
-  static NO_ARMOR_CAUSES = new Set(['drown', 'fall', 'void']);
+  static NO_ARMOR_CAUSES = new Set(['drown', 'fall', 'void', 'starve', 'suffocate']);
 
   takeDamage(amount, cause = null) {
     if (this.isDead) return;
@@ -97,7 +104,6 @@ export class Player {
 
   eatFood(foodValue = 4) {
     this.hunger = Math.min(this.maxHunger, this.hunger + foodValue);
-    this.heal(2);
     if (window.gameAudio) window.gameAudio.playEat();
   }
 
@@ -154,7 +160,9 @@ export class Player {
 
   applyInput(input, dt) {
     const keys = input.keys;
-    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') ? this.sprintMultiplier : 1.0;
+    // Too hungry to run.
+    this.sprinting = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && !(this.survival && this.hunger <= 6);
+    const sprint = this.sprinting ? this.sprintMultiplier : 1.0;
     const speed = this.flying ? this.flySpeed : (this.inWater ? this.walkSpeed * 0.6 * sprint : this.walkSpeed * sprint);
 
     // Use e.code-style keys for movement (set by main.js).
@@ -204,34 +212,98 @@ export class Player {
     } else {
       if (keys.has('Space') && this.onGround) {
         this.velocity.y = JUMP_VELOCITY;
+        if (this.survival) this.exhaustion += this.sprinting ? 0.2 : 0.05;
         this.onGround = false;
         if (window.gameAudio) window.gameAudio.playJump();
       }
       this.velocity.y += GRAVITY * dt;
+      this._climbLadder(keys);
     }
+  }
+
+  // In a ladder cell: walk towards it (or hold jump) to climb, Shift to hold on.
+  _climbLadder(keys) {
+    const p = this.position;
+    const ladder = [p.y, p.y + 1].map((y) => getBlock(this.world.getBlockAt(Math.floor(p.x), Math.floor(y), Math.floor(p.z))))
+      .find((b) => b?.ladder);
+    if (!ladder) return;
+    const [dx, , dz] = DIRS[ladder.attach];
+    if (keys.has('Space') || this.velocity.x * dx + this.velocity.z * dz > 0.5) this.velocity.y = 3;
+    else if (keys.has('ShiftLeft')) this.velocity.y = 0;
+    else this.velocity.y = Math.max(this.velocity.y, -2.4);
+    this.fallDistance = 0;
   }
 
   collidesAt(x, y, z) {
     const half = this.width / 2;
-    const minX = Math.floor(x - half);
+    const top = y + this.height;
     const maxX = Math.floor(x + half);
-    const minY = Math.floor(y);
-    const maxY = Math.floor(y + this.height);
-    const minZ = Math.floor(z - half);
+    const maxY = Math.floor(top);
     const maxZ = Math.floor(z + half);
-    const get = this.world.getBlockAt.bind(this.world);
-    for (let bx = minX; bx <= maxX; bx++) {
-      for (let by = minY; by <= maxY; by++) {
-        for (let bz = minZ; bz <= maxZ; bz++) {
-          if (isSolid(get(bx, by, bz))) return true;
+    for (let bx = Math.floor(x - half); bx <= maxX; bx++) {
+      // From one cell lower: fences stick up into the cell above.
+      for (let by = Math.floor(y) - 1; by <= maxY; by++) {
+        for (let bz = Math.floor(z - half); bz <= maxZ; bz++) {
+          const at = (dx, dz) => this.world.getBlockAt(bx + dx, by, bz + dz);
+          const boxes = collisionBoxes(this.world.getBlockAt(bx, by, bz), at);
+          if (!boxes) continue;
+          for (const [x0, y0, z0, x1, y1, z1] of boxes) {
+            if (x - half < bx + x1 && x + half >= bx + x0 && y < by + y1 && top >= by + y0
+              && z - half < bz + z1 && z + half >= bz + z0) return true;
+          }
         }
       }
     }
     return false;
   }
 
+  // Moves sideways to (x, z); walks up a ledge no higher than STEP_HEIGHT.
+  _moveHorizontal(x, z) {
+    const pos = this.position;
+    if (!this.collidesAt(x, pos.y, z)) { pos.x = x; pos.z = z; return; }
+    // Already inside something (a door closed on us): let the player walk out.
+    if (this.collidesAt(pos.x, pos.y, pos.z)) { pos.x = x; pos.z = z; return; }
+    if (this.flying || !this.onGround) return;
+    if (this.collidesAt(pos.x, pos.y + STEP_HEIGHT, pos.z) || this.collidesAt(x, pos.y + STEP_HEIGHT, z)) return;
+    let y = pos.y + STEP_HEIGHT;
+    while (y - 0.05 > pos.y && !this.collidesAt(x, y - 0.05, z)) y -= 0.05;
+    pos.set(x, y, z);
+    this.lastY = y;
+    this.fallDistance = 0;
+  }
+
+  // Moving costs food; a full stomach heals you, an empty one hurts.
+  _updateHunger(dt, moved) {
+    if (!this.survival || this.isDead) return;
+    const running = this.sprinting && moved > 0;
+    this.exhaustion += dt * 0.01 + moved * (running ? 0.1 : this.inWater ? 0.015 : 0.01);
+    if (this.hunger >= 18 && this.health < this.maxHealth) {
+      this.regenTimer += dt;
+      if (this.regenTimer >= 4) { this.regenTimer = 0; this.heal(1); this.exhaustion += 3; }
+    } else if (this.hunger <= 0 && this.health > 1) {
+      this.regenTimer += dt;
+      if (this.regenTimer >= 4) { this.regenTimer = 0; this.takeDamage(1, 'starve'); }
+    } else {
+      this.regenTimer = 0;
+    }
+    while (this.exhaustion >= 4) {
+      this.exhaustion -= 4;
+      this.hunger = Math.max(0, this.hunger - 1);
+    }
+  }
+
   update(dt) {
     if (dt > MAX_DT) dt = MAX_DT;
+    const fromX = this.position.x, fromZ = this.position.z;
+
+    // Buried in sand or gravel: you cannot breathe inside a block.
+    const eyes = getBlock(this.world.getBlockAt(Math.floor(this.position.x), Math.floor(this.position.y + this.eyeHeight), Math.floor(this.position.z)));
+    if (!this.flying && eyes?.solid && !eyes.transparent && !eyes.shape) {
+      this.buriedTimer += dt;
+      if (this.buriedTimer >= 0.5) { this.buriedTimer = 0; this.takeDamage(1, 'suffocate'); }
+    } else {
+      this.buriedTimer = 0;
+    }
     const pos = this.position;
     const vel = this.velocity;
 
@@ -241,8 +313,8 @@ export class Player {
     const feetBlock = this.world.getBlockAt(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
 
     const wasInWater = this.inWater;
-    this.isSubmerged = (headBlock === BLOCK.WATER.id);
-    this.inWater = (feetBlock === BLOCK.WATER.id || this.isSubmerged);
+    this.isSubmerged = isWater(headBlock);
+    this.inWater = (isWater(feetBlock) || this.isSubmerged);
 
     if (!wasInWater && this.inWater && window.gameAudio) {
       window.gameAudio.playSplash();
@@ -275,10 +347,8 @@ export class Player {
     }
 
     // Axis-aligned movement to allow wall sliding.
-    const newX = pos.x + vel.x * dt;
-    if (!this.collidesAt(newX, pos.y, pos.z)) pos.x = newX;
-    const newZ = pos.z + vel.z * dt;
-    if (!this.collidesAt(pos.x, pos.y, newZ)) pos.z = newZ;
+    if (vel.x !== 0) this._moveHorizontal(pos.x + vel.x * dt, pos.z);
+    if (vel.z !== 0) this._moveHorizontal(pos.x, pos.z + vel.z * dt);
     if (!this.flying) {
       const newY = pos.y + vel.y * dt;
       if (!this.collidesAt(pos.x, newY, pos.z)) {
@@ -307,6 +377,7 @@ export class Player {
       this.fallDistance = 0;
     }
     this.lastY = pos.y;
+    this._updateHunger(dt, this.flying ? 0 : Math.hypot(pos.x - fromX, pos.z - fromZ));
 
     if (pos.y < -10) {
       this.takeDamage(20, 'void');
@@ -352,22 +423,7 @@ export class Player {
     // Use the camera's world-space forward direction (set via quaternion above)
     const dir = this._dir;
     this.camera.getWorldDirection(dir);
-    const px = this.camera.position.x;
-    const py = this.camera.position.y;
-    const pz = this.camera.position.z;
-    let prevX = Math.floor(px), prevY = Math.floor(py), prevZ = Math.floor(pz);
-    for (let t = 1; t <= maxDist * 4; t++) {
-      const dist = t * 0.25;
-      const x = Math.floor(px + dir.x * dist);
-      const y = Math.floor(py + dir.y * dist);
-      const z = Math.floor(pz + dir.z * dist);
-      const block = this.world.getBlockAt(x, y, z);
-      if (block !== BLOCK.AIR.id && block !== BLOCK.WATER.id) {
-        return { x, y, z, prevX, prevY, prevZ, blockId: block };
-      }
-      prevX = x; prevY = y; prevZ = z;
-    }
-    return null;
+    return raycastBlocks(this.world, this.camera.position, dir, maxDist);
   }
 }
 

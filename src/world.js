@@ -3,8 +3,9 @@ import { BLOCK, BIOMES, BIOME_INFO, getBlock } from './blocks.js';
 import { createNoise2D, createNoise3D, createRNG, fbm, fbm3, ridged } from './rng.js';
 import { perfNow, perfEnd, perfRecord } from './perf.js';
 import { CHUNK_SIZE, CHUNK_HEIGHT } from './chunkConsts.js';
-import { PADDED_SIZE, padIndex } from './mesher.js';
+import { PADDED_SIZE, padIndex, emitsLight } from './mesher.js';
 import { MeshPool } from './meshPool.js';
+import { extraTiles } from './tiles.js';
 
 // Chunk dimensions live in chunkConsts.js (shared with the mesh worker);
 // re-exported here so every existing `import { CHUNK_SIZE } from './world.js'`
@@ -40,8 +41,9 @@ const ATLAS_COLS = 8;
 // limit, one tile away from silently overflowing the atlas (index 32
 // would compute an out-of-bounds row and corrupt every UV after it).
 // Bumped for headroom rather than leaving future additions exactly on the edge.
-const ATLAS_ROWS = 5;
+const ATLAS_ROWS = 24;
 const ATLAS_TILES = new Map(); // name -> {u0, v0, u1, v1}
+const TILE_INDEX = new Map();  // name -> position in the atlas, for the icon painter
 let atlasData = null;
 let atlasTexture = null;
 let atlasBumpTexture = null;
@@ -755,6 +757,7 @@ function registerTile(name, canvas) {
   const v1 = 1 - row / ATLAS_ROWS;
   const entry = { u0, v0, u1, v1 };
   ATLAS_TILES.set(name, entry);
+  TILE_INDEX.set(name, idx);
   const ctx = atlasData.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(canvas, col * TILE, row * TILE);
@@ -804,6 +807,8 @@ export function buildTextureAtlas() {
   registerTile('furnace_top',   furnaceTopTile(rng));
   registerTile('furnace_side',  furnaceSideTile(rng));
   registerTile('fire',          fireTile(rng));
+  for (const [name, canvas] of extraTiles(TILE, rng, getTileImage)) registerTile(name, canvas);
+  if (nextTileIndex > ATLAS_COLS * ATLAS_ROWS) throw new Error('texture atlas is full: raise ATLAS_ROWS');
 
   if (atlasTexture) atlasTexture.dispose();
   atlasTexture = new THREE.CanvasTexture(atlasData);
@@ -855,18 +860,17 @@ export function getAtlasBumpTexture() {
   return atlasBumpTexture;
 }
 
-// Order of tiles registered in buildTextureAtlas(). Used by the hotbar icon
-// painter to look up a tile's atlas coordinates from its logical name.
-const TILE_ORDER = [
-  'grass_top','grass_side','dirt','stone','sand','water','log_top','log_side',
-  'leaves','snow','bedrock','glass','brick','planks','cobble','cactus_top',
-  'cactus_side','cactus_bottom','flower_red','flower_yellow','ice','gravel',
-  'clay','tall_grass','coal_ore','iron_ore','gold_ore','diamond_ore',
-  'crafting_top','crafting_side','furnace_top','furnace_side','fire',
-];
+// A copy of an already registered tile, for tiles drawn on top of another.
+function getTileImage(name) {
+  const idx = TILE_INDEX.get(name);
+  const canvas = document.createElement('canvas');
+  canvas.width = TILE; canvas.height = TILE;
+  canvas.getContext('2d').drawImage(atlasData, (idx % ATLAS_COLS) * TILE, Math.floor(idx / ATLAS_COLS) * TILE, TILE, TILE, 0, 0, TILE, TILE);
+  return canvas;
+}
+
 export function getTileIndex(name) {
-  const i = TILE_ORDER.indexOf(name);
-  return i >= 0 ? i : null;
+  return TILE_INDEX.get(name) ?? null;
 }
 export function getTileCanvas() {
   return atlasData;
@@ -921,6 +925,21 @@ const BIOME_GRASS_TINT = {};
 }
 const NO_TINT = [1, 1, 1];
 
+// Torch/lamp/glowstone light: the mesher stores it per vertex, and it glows
+// through the material's emissive term so it shows at night too.
+function addBlockLight(shader) {
+  shader.vertexShader = `
+    attribute float blockLight;
+    varying float vBlockLight;
+    ${shader.vertexShader}
+  `.replace('#include <begin_vertex>', '#include <begin_vertex>\n          vBlockLight = blockLight;');
+  shader.fragmentShader = `
+    varying float vBlockLight;
+    ${shader.fragmentShader}
+  `.replace('#include <emissivemap_fragment>',
+    '#include <emissivemap_fragment>\n          totalEmissiveRadiance += diffuseColor.rgb * vBlockLight * vec3(1.0, 0.82, 0.55);');
+}
+
 // ----------------------------------------------------------------------------
 // Chunk + world
 // ----------------------------------------------------------------------------
@@ -951,8 +970,21 @@ export class Chunk {
     if (y < 0 || y >= CHUNK_HEIGHT) return;
     this.blocks[this.idx(lx, y, lz)] = id;
     this.dirty = true;
+    this._emits = undefined;
+  }
+
+  // Whether anything in here gives off light; remembered until the next edit.
+  get emitsLight() {
+    if (this._emits === undefined) this._emits = this.blocks.some(emitsLight);
+    return this._emits;
   }
 }
+
+// Fixed structures. The client and the server build the same ones, so the world
+// rules see the same walls and floors on both sides.
+export const TAJ_SITE = [80, 82];
+export const VILLAGE_TARGETS = [[300, 150], [-180, 260], [200, -260]];
+export const VILLAGE_SEED = 4242;
 
 export class World {
   // `headless: true` skips canvas/material/atlas setup so this class can run
@@ -975,18 +1007,6 @@ export class World {
     this.chunksToBuild = [];
     this.buildSet = new Set();
 
-    // Physics: falling sand/gravel, basic fluid flow, fire spread - see
-    // notifyBlockChanged/updatePhysics below. Client-side only (like the
-    // villages/Taj Mahal/arena landmarks), not run on the headless server
-    // instance - it's local terrain-response flavor, not something other
-    // players' block-edit sync depends on.
-    this._fallQueue = [];
-    this._fallQueued = new Set();
-    this._fluidQueue = [];
-    this._fluidQueued = new Set();
-    this._activeFires = new Map(); // "x,y,z" -> {age, lifespan}
-    this._fireTickTimer = 0;
-
     if (!headless) {
       this.atlas = buildTextureAtlas();
       // Solid terrain uses MeshPhongMaterial (not Basic/Lambert) so the
@@ -1002,6 +1022,7 @@ export class World {
         map: this.atlas,
         vertexColors: true,
         shininess: 12,
+        alphaTest: 0.1, // glass, panes and ladders have see-through pixels
         specular: 0x2a2a2a,
         bumpMap: getAtlasBumpTexture(),
         // Tuned by eye - too high turns grain into visible "static"/noise
@@ -1009,6 +1030,7 @@ export class World {
         // indistinguishable from no bump map at all.
         bumpScale: 0.35,
       });
+      this.solidMaterial.onBeforeCompile = addBlockLight;
       this.waterUniforms = { uTime: { value: 0 } };
       // Phong instead of Basic: previously water completely ignored every
       // scene light, so it looked exactly as bright at midnight as at
@@ -1061,6 +1083,7 @@ export class World {
       // so a plant's base stays anchored and only its top actually sways.
       this.windUniforms = { uTime: { value: 0 } };
       this.cutoutMaterial.onBeforeCompile = (shader) => {
+        addBlockLight(shader);
         shader.uniforms.uTime = this.windUniforms.uTime;
         shader.vertexShader = `
           uniform float uTime;
@@ -1194,6 +1217,7 @@ export class World {
               if (y < 12 && oreRoll > 0.78) blockId = BLOCK.DIAMOND.id;
               else if (y < 22 && oreRoll > 0.74) blockId = BLOCK.GOLD.id;
               else if (y < 36 && oreRoll > 0.70) blockId = BLOCK.IRON.id;
+              else if (y < 20 && oreRoll > 0.67) blockId = BLOCK.REDSTONE_ORE.id;
               else if (oreRoll > 0.64) blockId = BLOCK.COAL.id;
               else blockId = BLOCK.STONE.id;
               // Add gravel/clay patches
@@ -1357,6 +1381,7 @@ export class World {
     const lz = ((wz % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
     chunk.blocks[chunk.idx(lx, wy, lz)] = id;
     chunk.dirty = true;
+    chunk._emits = undefined;
     // Rebuild the edited chunk's own mesh, not just its neighbors below -
     // every caller used to have to remember to separately call
     // requestChunkBuild on their own (main.js's markAroundDirty did this
@@ -1383,145 +1408,6 @@ export class World {
     if (lx === CHUNK_SIZE - 1) mark(...this.worldToChunk(wx + 1, wz));
     if (lz === 0) mark(...this.worldToChunk(wx, wz - 1));
     if (lz === CHUNK_SIZE - 1) mark(...this.worldToChunk(wx, wz + 1));
-  }
-
-  // ---------------------------------------------------------------------
-  // Physics: falling sand/gravel, basic fluid flow, fire spread.
-  //
-  // Callers (main.js, after every player block edit) call
-  // notifyBlockChanged() once at the edited position - it fans out to
-  // whichever of the systems below might care, so callers never need to
-  // know which physics systems exist or reach into their internals.
-  // updatePhysics(dt) is ticked once per frame from main.js's loop() and
-  // drains a bounded amount of work per frame so a big flood/burn/collapse
-  // spreads visibly over time instead of freezing the game.
-  // ---------------------------------------------------------------------
-
-  notifyBlockChanged(wx, wy, wz) {
-    this._queueFallCheck(wx, wy + 1, wz); // whatever was resting here may have lost support
-    this._queueFluidCheck(wx, wy, wz, 0);
-    this._queueFluidCheck(wx, wy - 1, wz, 0);
-    this._queueFluidCheck(wx + 1, wy, wz, 0);
-    this._queueFluidCheck(wx - 1, wy, wz, 0);
-    this._queueFluidCheck(wx, wy, wz + 1, 0);
-    this._queueFluidCheck(wx, wy, wz - 1, 0);
-    const id = this.getBlockAt(wx, wy, wz);
-    if (id === BLOCK.SAND.id || id === BLOCK.GRAVEL.id) this._queueFallCheck(wx, wy, wz);
-  }
-
-  // Ignites a block position: turns it to FIRE and starts tracking it for
-  // spread/burnout/water-extinguish. Capped so a runaway forest fire can't
-  // grow the active-fire set (and its per-tick scan cost) without bound.
-  igniteAt(wx, wy, wz) {
-    const key = `${wx},${wy},${wz}`;
-    if (this._activeFires.has(key)) return;
-    if (this._activeFires.size >= 200) return;
-    this.setBlockAt(wx, wy, wz, BLOCK.FIRE.id);
-    this._activeFires.set(key, { age: 0, lifespan: 6 + Math.random() * 8 });
-  }
-
-  _queueFallCheck(x, y, z) {
-    const key = `${x},${y},${z}`;
-    if (this._fallQueued.has(key)) return;
-    this._fallQueued.add(key);
-    this._fallQueue.push([x, y, z]);
-  }
-
-  _queueFluidCheck(x, y, z, depth) {
-    if (y < 0 || y >= CHUNK_HEIGHT) return;
-    const key = `${x},${y},${z}`;
-    if (this._fluidQueued.has(key)) return;
-    this._fluidQueued.add(key);
-    this._fluidQueue.push([x, y, z, depth]);
-  }
-
-  updatePhysics(dt) {
-    this._processFalling(96);
-    this._processFluid(96);
-    this._fireTickTimer += dt;
-    if (this._fireTickTimer >= 0.6) {
-      this._fireTickTimer = 0;
-      this._processFire();
-    }
-  }
-
-  _processFalling(budget) {
-    let n = 0;
-    while (this._fallQueue.length && n < budget) {
-      const [x, y, z] = this._fallQueue.shift();
-      this._fallQueued.delete(`${x},${y},${z}`);
-      n++;
-      const id = this.getBlockAt(x, y, z);
-      if (id !== BLOCK.SAND.id && id !== BLOCK.GRAVEL.id) continue;
-      const below = this.getBlockAt(x, y - 1, z);
-      if (below !== BLOCK.AIR.id && below !== BLOCK.WATER.id) continue; // supported, settles
-      this.setBlockAt(x, y, z, below);
-      this.setBlockAt(x, y - 1, z, id);
-      this._queueFallCheck(x, y - 1, z); // keep falling
-      this._queueFallCheck(x, y + 1, z); // whatever was stacked above may now also fall
-      this._queueFluidCheck(x, y, z, 0); // the vacated cell may need to fill with water
-    }
-  }
-
-  // Simplified fluid model (not full per-cell fluid levels like vanilla):
-  // water falls straight down through any air below existing water, and
-  // spreads sideways up to a 6-block radius (matches vanilla's ~7-block
-  // source range) across solid ground. Good enough for "digging into a
-  // lake floods the tunnel" and "waterfalls down a cliff" without a full
-  // fluid-level simulation.
-  _processFluid(budget) {
-    let n = 0;
-    while (this._fluidQueue.length && n < budget) {
-      const [x, y, z, depth] = this._fluidQueue.shift();
-      this._fluidQueued.delete(`${x},${y},${z}`);
-      n++;
-      if (this.getBlockAt(x, y, z) !== BLOCK.AIR.id) continue;
-      if (this.getBlockAt(x, y + 1, z) === BLOCK.WATER.id) {
-        this.setBlockAt(x, y, z, BLOCK.WATER.id);
-        this._queueFluidCheck(x, y - 1, z, 0); // falling resets the spread radius
-        this._queueFluidCheck(x + 1, y, z, 1);
-        this._queueFluidCheck(x - 1, y, z, 1);
-        this._queueFluidCheck(x, y, z + 1, 1);
-        this._queueFluidCheck(x, y, z - 1, 1);
-        continue;
-      }
-      if (depth > 6) continue;
-      const below = this.getBlockAt(x, y - 1, z);
-      if (below === BLOCK.AIR.id) continue; // prefers falling - handled when a neighbor pours into it directly
-      let hasWaterNeighbor = false;
-      for (const [nx, ny, nz] of [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1]]) {
-        if (this.getBlockAt(nx, ny, nz) === BLOCK.WATER.id) { hasWaterNeighbor = true; break; }
-      }
-      if (!hasWaterNeighbor) continue;
-      this.setBlockAt(x, y, z, BLOCK.WATER.id);
-      this._queueFluidCheck(x, y - 1, z, 0);
-      this._queueFluidCheck(x + 1, y, z, depth + 1);
-      this._queueFluidCheck(x - 1, y, z, depth + 1);
-      this._queueFluidCheck(x, y, z + 1, depth + 1);
-      this._queueFluidCheck(x, y, z - 1, depth + 1);
-    }
-  }
-
-  _processFire() {
-    for (const [key, fire] of this._activeFires) {
-      const [x, y, z] = key.split(',').map(Number);
-      if (this.getBlockAt(x, y, z) !== BLOCK.FIRE.id) { this._activeFires.delete(key); continue; }
-      const neighbors6 = [[x + 1, y, z], [x - 1, y, z], [x, y + 1, z], [x, y - 1, z], [x, y, z + 1], [x, y, z - 1]];
-      let nearWater = false;
-      for (const [nx, ny, nz] of neighbors6) {
-        if (this.getBlockAt(nx, ny, nz) === BLOCK.WATER.id) { nearWater = true; break; }
-      }
-      if (nearWater) { this.setBlockAt(x, y, z, BLOCK.AIR.id); this._activeFires.delete(key); continue; }
-      fire.age += 0.6;
-      if (fire.age > fire.lifespan) { this.setBlockAt(x, y, z, BLOCK.AIR.id); this._activeFires.delete(key); continue; }
-      if (Math.random() < 0.22) {
-        const candidates = neighbors6.filter(([nx, ny, nz]) => getBlock(this.getBlockAt(nx, ny, nz))?.flammable);
-        if (candidates.length) {
-          const [nx, ny, nz] = candidates[Math.floor(Math.random() * candidates.length)];
-          this.igniteAt(nx, ny, nz);
-        }
-      }
-    }
   }
 
   requestChunkBuild(chunk) {
@@ -1603,6 +1489,21 @@ export class World {
     return vol;
   }
 
+  // Copies of the 3x3 chunks around `chunk`, only when one of them holds a
+  // light source - the mesher floods block light through them.
+  _lightNeighbours(chunk) {
+    const around = [];
+    let lit = false;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const c = this.chunks.get(this.chunkKey(chunk.cx + dx, chunk.cz + dz));
+        around.push(c || null);
+        if (c && c.emitsLight) lit = true;
+      }
+    }
+    return lit ? around.map((c) => c && c.blocks.slice()) : null;
+  }
+
   // Turn one mesher result into THREE meshes, replacing the chunk's old ones.
   _applyMeshResult(chunk, result) {
     const make = (m, mat, prevMesh, castShadow) => {
@@ -1615,6 +1516,7 @@ export class World {
       geom.setAttribute('uv',       new THREE.BufferAttribute(m.uv, 2));
       geom.setAttribute('color',    new THREE.BufferAttribute(m.col, 3));
       geom.setAttribute('normal',   new THREE.BufferAttribute(m.nrm, 3));
+      geom.setAttribute('blockLight', new THREE.BufferAttribute(m.light, 1));
       geom.setIndex(new THREE.BufferAttribute(m.idx, 1));
       // Bounding sphere was computed in the worker (same algorithm as
       // computeBoundingSphere) so the main thread doesn't walk every vertex.
@@ -1669,7 +1571,8 @@ export class World {
       perfEnd('meshSnapshot', tSnap);
       chunk.dirty = false; // an edit while this is in flight sets it again and re-queues
       chunk._meshSeq = ++this._meshSeq;
-      pool.submit({ chunk, seq: chunk._meshSeq, cx: chunk.cx, cz: chunk.cz, volume, tint: chunk.tint });
+      const neighbours = this._lightNeighbours(chunk);
+      pool.submit({ chunk, seq: chunk._meshSeq, cx: chunk.cx, cz: chunk.cz, volume, tint: chunk.tint, neighbours });
       dispatchBudget--;
       did++;
     }
@@ -1830,6 +1733,20 @@ export class World {
   // footprint and taller, and "marble" now uses the Snow tile (bright
   // white) instead of Stone (mid-gray), which reads far closer to the real
   // building's white marble.
+  /** Taj Mahal and villages, for a world with no renderer (the server). */
+  buildLandmarks() {
+    const [tx, tz] = TAJ_SITE;
+    const [cx, cz] = this.worldToChunk(tx, TAJ_SITE[0]);
+    for (let dx = -1; dx <= 2; dx++) {
+      for (let dz = -1; dz <= 2; dz++) this.ensureChunk(cx + dx, cz + dz);
+    }
+    this.buildTajMahal(tx, tz);
+    VILLAGE_TARGETS.forEach(([x, z], i) => {
+      const site = this.findVillageSite(x, z);
+      this.buildVillage(site.x, site.z, VILLAGE_SEED + i);
+    });
+  }
+
   buildTajMahal(bx, bz) {
     // Materials. "Wm" (white marble) uses the Snow block - its tile is
     // near-white, matching the real Taj Mahal's marble far better than the

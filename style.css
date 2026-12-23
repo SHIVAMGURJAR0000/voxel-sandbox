@@ -614,3 +614,29 @@ canvas { display: block; }
 }
 
 #leaveRoomBtn.hidden { display: none; }
+
+/* ---- Recipe book, chest, cursor item ---- */
+#inventoryModal { gap: 16px; }
+.inventory-window { max-height: 96vh; overflow-y: auto; }
+.book-window { min-width: 0; width: 300px; height: min(620px, 96vh); overflow: hidden; }
+.book-tabs { display: flex; gap: 6px; }
+.book-tab { flex: 1; padding: 6px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.2); background: transparent; color: #fff; cursor: pointer; }
+.book-tab.active { background: rgba(255,255,255,0.18); }
+.book-tab.hidden { display: none; }
+#bookSearch { padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.2); background: rgba(0,0,0,0.3); color: #fff; }
+#bookList { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.recipe { display: flex; gap: 10px; align-items: center; text-align: left; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.05); color: #fff; cursor: pointer; flex: none; }
+.recipe.ready { border-color: #5cb85c; background: rgba(92,184,92,0.18); }
+.recipe.missing { opacity: 0.5; }
+.recipe .block-icon { position: relative; flex: none; }
+.recipe-name { font-size: 13px; font-weight: bold; }
+.recipe-needs { font-size: 11px; color: #c8ccd8; }
+.palette { display: flex; flex-wrap: wrap; gap: 4px; }
+.item-slot .block-icon { position: relative; }
+#cursorItem { position: fixed; left: 0; top: 0; z-index: 600; pointer-events: none; }
+#cursorItem .block-icon { position: relative; }
+@media (max-width: 900px) { .book-window { width: 220px; } }
+
+.sign-window { min-width: 320px; align-items: center; }
+#signText { width: 15ch; font: bold 22px monospace; text-align: center; resize: none; white-space: pre; overflow: hidden; padding: 12px; border-radius: 8px; border: 3px solid #5a3f1c; background: #c4a35a; color: #1c1206; }
+#signDoneBtn { padding: 8px 32px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.2); background: #4caf50; color: #fff; cursor: pointer; }

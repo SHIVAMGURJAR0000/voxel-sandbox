@@ -4,6 +4,30 @@
 // all chunk meshes. Per-face culling + per-vertex AO + UVs give the world a
 // real "Minecraft feel" without requiring external texture assets.
 
+// ---- Shape helpers ----------------------------------------------------------
+// A box is [x0, y0, z0, x1, y1, z1] inside the block's own 1x1x1 cell.
+const px = (x0, y0, z0, x1, y1, z1) => [x0 / 16, y0 / 16, z0 / 16, x1 / 16, y1 / 16, z1 / 16];
+export const FULL_BOX = [[0, 0, 0, 1, 1, 1]];
+// Horizontal directions in facing order: north, east, south, west.
+export const DIRS = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
+// Quarter turns clockwise seen from above (north -> east).
+function rotateBoxes(boxes, turns) {
+  let out = boxes;
+  for (let t = 0; t < turns; t++) out = out.map(([x0, y0, z0, x1, y1, z1]) => [1 - z1, y0, x0, 1 - z0, y1, x1]);
+  return out;
+}
+
+function cube(id, name, tile, color, extra = {}) {
+  return { id, name, solid: true, tiles: { top: tile, side: tile, bottom: tile }, color, ...extra };
+}
+
+function redstone(id, name, kind, { tile, tiles, ...extra }) {
+  return {
+    id, name, solid: false, transparent: true, redstone: kind,
+    tiles: tiles || { top: tile, side: tile, bottom: tile }, color: 0xcc2222, ...extra,
+  };
+}
+
 export const BLOCK = {
   AIR:    { id: 0,  name: 'Air',    solid: false },
   GRASS:  { id: 1,  name: 'Grass',  solid: true,  tiles: { top: 'grass_top', side: 'grass_side', bottom: 'dirt' }, color: 0x5cb85c },
@@ -31,42 +55,42 @@ export const BLOCK = {
   GOLD:   { id: 23, name: 'Gold Ore',   solid: true, tiles: { top: 'gold_ore',   side: 'gold_ore',   bottom: 'gold_ore' }, color: 0xf4d35e, hardness: 2.5 },
   DIAMOND:{ id: 24, name: 'Diamond Ore',solid: true, tiles: { top: 'diamond_ore',side: 'diamond_ore',bottom: 'diamond_ore' }, color: 0x9be7ff, hardness: 3.0 },
   CRAFTING_TABLE: { id: 25, name: 'Crafting Table', solid: true, tiles: { top: 'crafting_top', side: 'crafting_side', bottom: 'planks' }, color: 0x8b5a2b, interactive: true },
-  STICK:   { id: 26, name: 'Stick', item: true, color: 0x8b5a2b },
-  WOODEN_PICKAXE: { id: 27, name: 'Wooden Pickaxe', item: true, isTool: true, toolSpeed: 2.0, color: 0xc4a35a },
-  STONE_PICKAXE:  { id: 28, name: 'Stone Pickaxe',  item: true, isTool: true, toolSpeed: 3.5, color: 0x606060 },
-  DIAMOND_PICKAXE:{ id: 29, name: 'Diamond Pickaxe',item: true, isTool: true, toolSpeed: 6.0, color: 0x9be7ff },
-  APPLE:   { id: 30, name: 'Apple', item: true, isFood: true, foodValue: 4, color: 0xff3333 },
-  RAW_MEAT:{ id: 31, name: 'Raw Meat', item: true, isFood: true, foodValue: 3, color: 0xaa5544 },
+  STICK:   { id: 26, name: 'Stick', item: true, icon: 'item_stick', color: 0x8b5a2b },
+  WOODEN_PICKAXE: { icon: 'item_pick_wood', id: 27, name: 'Wooden Pickaxe', item: true, isTool: true, toolSpeed: 2.0, color: 0xc4a35a },
+  STONE_PICKAXE:  { icon: 'item_pick_stone', id: 28, name: 'Stone Pickaxe',  item: true, isTool: true, toolSpeed: 3.5, color: 0x606060 },
+  DIAMOND_PICKAXE:{ icon: 'item_pick_diamond', id: 29, name: 'Diamond Pickaxe',item: true, isTool: true, toolSpeed: 6.0, color: 0x9be7ff },
+  APPLE:   { icon: 'item_apple', id: 30, name: 'Apple', item: true, isFood: true, foodValue: 4, color: 0xff3333 },
+  RAW_MEAT:{ icon: 'item_raw_meat', id: 31, name: 'Raw Meat', item: true, isFood: true, foodValue: 3, color: 0xaa5544 },
   // Combat damage read by main.js's _meleeDamage() when this item is
   // selected. wood/stone/diamond originally skipped an iron tier entirely
   // because there was no furnace/smelting yet to produce an iron ingot -
   // now there is (see FURNACE/IRON_INGOT below), so iron slots into its
   // real place between stone and diamond.
-  WOODEN_SWORD:  { id: 32, name: 'Wooden Sword',  item: true, isWeapon: true, combatDamage: 3, color: 0xc4a35a },
-  STONE_SWORD:   { id: 33, name: 'Stone Sword',   item: true, isWeapon: true, combatDamage: 4, color: 0x606060 },
-  DIAMOND_SWORD: { id: 34, name: 'Diamond Sword', item: true, isWeapon: true, combatDamage: 6, color: 0x9be7ff },
+  WOODEN_SWORD:  { icon: 'item_sword_wood', id: 32, name: 'Wooden Sword',  item: true, isWeapon: true, combatDamage: 3, color: 0xc4a35a },
+  STONE_SWORD:   { icon: 'item_sword_stone', id: 33, name: 'Stone Sword',   item: true, isWeapon: true, combatDamage: 4, color: 0x606060 },
+  DIAMOND_SWORD: { icon: 'item_sword_diamond', id: 34, name: 'Diamond Sword', item: true, isWeapon: true, combatDamage: 6, color: 0x9be7ff },
   // Arcade-only hitscan guns (see main.js's handleGunFire / Arcade mode).
   // fireRate is the minimum seconds between shots; range is in blocks and
   // is enforced server-side too (with a line-of-sight block-occlusion
   // check - see server/index.js's gunHit handler), not just client-side.
-  PISTOL: { id: 35, name: 'Pistol', item: true, isGun: true, gunDamage: 9,  gunRange: 40, fireRate: 0.30, color: 0x3a3a3a },
-  RIFLE:  { id: 36, name: 'Rifle',  item: true, isGun: true, gunDamage: 15, gunRange: 70, fireRate: 0.14, color: 0x2a2a22 },
+  PISTOL: { icon: 'item_pistol', id: 35, name: 'Pistol', item: true, isGun: true, gunDamage: 9,  gunRange: 40, fireRate: 0.30, color: 0x3a3a3a },
+  RIFLE:  { icon: 'item_rifle', id: 36, name: 'Rifle',  item: true, isGun: true, gunDamage: 15, gunRange: 70, fireRate: 0.14, color: 0x2a2a22 },
 
   // ---- Furnace / smelting (see inventory.js's Furnace class) ----
   FURNACE: { id: 37, name: 'Furnace', solid: true, interactive: true, isFurnace: true, tiles: { top: 'furnace_top', side: 'furnace_side', bottom: 'furnace_top' }, color: 0x555555 },
-  IRON_INGOT: { id: 38, name: 'Iron Ingot', item: true, color: 0xe0d8c8 },
-  GOLD_INGOT: { id: 39, name: 'Gold Ingot', item: true, color: 0xf4d35e },
+  IRON_INGOT: { icon: 'item_iron_ingot', id: 38, name: 'Iron Ingot', item: true, color: 0xe0d8c8 },
+  GOLD_INGOT: { icon: 'item_gold_ingot', id: 39, name: 'Gold Ingot', item: true, color: 0xf4d35e },
 
-  IRON_PICKAXE: { id: 40, name: 'Iron Pickaxe', item: true, isTool: true, toolSpeed: 4.5, color: 0xd8d0c0 },
-  IRON_SWORD:   { id: 41, name: 'Iron Sword',   item: true, isWeapon: true, combatDamage: 5, color: 0xd8d0c0 },
+  IRON_PICKAXE: { icon: 'item_pick_iron', id: 40, name: 'Iron Pickaxe', item: true, isTool: true, toolSpeed: 4.5, color: 0xd8d0c0 },
+  IRON_SWORD:   { icon: 'item_sword_iron', id: 41, name: 'Iron Sword',   item: true, isWeapon: true, combatDamage: 5, color: 0xd8d0c0 },
 
   // ---- Armor (see player.js's armorReduction) ----
-  LEATHER: { id: 42, name: 'Leather', item: true, color: 0x8a5a3a },
-  LEATHER_ARMOR: { id: 43, name: 'Leather Armor', item: true, isArmor: true, armorReduction: 0.15, color: 0x8a5a3a },
-  IRON_ARMOR:    { id: 44, name: 'Iron Armor',    item: true, isArmor: true, armorReduction: 0.30, color: 0xd8d0c0 },
-  DIAMOND_ARMOR: { id: 45, name: 'Diamond Armor', item: true, isArmor: true, armorReduction: 0.45, color: 0x9be7ff },
+  LEATHER: { icon: 'item_leather', id: 42, name: 'Leather', item: true, color: 0x8a5a3a },
+  LEATHER_ARMOR: { icon: 'item_armor_leather', id: 43, name: 'Leather Armor', item: true, isArmor: true, armorReduction: 0.15, color: 0x8a5a3a },
+  IRON_ARMOR:    { icon: 'item_armor_iron', id: 44, name: 'Iron Armor',    item: true, isArmor: true, armorReduction: 0.30, color: 0xd8d0c0 },
+  DIAMOND_ARMOR: { icon: 'item_armor_diamond', id: 45, name: 'Diamond Armor', item: true, isArmor: true, armorReduction: 0.45, color: 0x9be7ff },
 
-  // ---- Fire (see world.js's physics tick: notifyBlockChanged/_processFire) ----
+  // ---- Fire (spreads and burns out in sim.js) ----
   // Placed by right-clicking a block while holding Flint and Steel. Spreads
   // to adjacent `flammable` blocks (wood/planks/leaves/tall grass), burns
   // out after a random lifespan, and is extinguished instantly by adjacent
@@ -75,8 +99,337 @@ export const BLOCK = {
   // A reusable tool (not consumed on use), unlike a real Flint and Steel's
   // durability - simpler, and this game has no other tool with durability
   // either (pickaxes/swords don't wear out).
-  FLINT_AND_STEEL: { id: 47, name: 'Flint and Steel', item: true, isFireStarter: true, color: 0x888888 },
+  FLINT_AND_STEEL: { id: 47, name: 'Flint and Steel', item: true, isFireStarter: true, color: 0x888888, icon: 'item_flint' },
+
+  // ---- Building blocks ----
+  STONE_BRICKS: cube(48, 'Stone Bricks', 'stone_bricks', 0x8a8a8a),
+  SANDSTONE:    cube(49, 'Sandstone', 'sandstone', 0xe0cf98),
+  SMOOTH_STONE: cube(50, 'Smooth Stone', 'smooth_stone', 0x9d9d9d),
+  WOOL:         cube(51, 'White Wool', 'wool_white', 0xeeeeee, { flammable: true }),
+  RED_WOOL:     cube(52, 'Red Wool', 'wool_red', 0xc0392b, { flammable: true }),
+  BLUE_WOOL:    cube(53, 'Blue Wool', 'wool_blue', 0x2e5fbf, { flammable: true }),
+  GREEN_WOOL:   cube(54, 'Green Wool', 'wool_green', 0x3f8a3a, { flammable: true }),
+  YELLOW_WOOL:  cube(55, 'Yellow Wool', 'wool_yellow', 0xe5c23a, { flammable: true }),
+  BLACK_WOOL:   cube(56, 'Black Wool', 'wool_black', 0x2a2a2e, { flammable: true }),
+  BOOKSHELF:    cube(57, 'Bookshelf', 'bookshelf', 0xa9814f, { flammable: true, tiles: { top: 'planks', side: 'bookshelf', bottom: 'planks' } }),
+  GLOWSTONE:    cube(58, 'Glowstone', 'glowstone', 0xffd97a, { light: 15 }),
+  CHEST: { id: 59, name: 'Chest', solid: true, transparent: true, interactive: true, isChest: true,
+    tiles: { top: 'chest_top', side: 'chest_side', bottom: 'chest_top' }, shape: [px(1, 0, 1, 15, 14, 15)], color: 0x9a6a2a },
+
+  // ---- Farming ----
+  FARMLAND: { id: 110, name: 'Farmland', solid: true, transparent: true, shape: [px(0, 0, 0, 16, 15, 16)],
+    tiles: { top: 'farmland', side: 'dirt', bottom: 'dirt' }, color: 0x6a4320 },
+
+  // ---- Redstone ----
+  WIRE: redstone(120, 'Redstone Dust', 'wire', { wire: true, tile: 'wire_off', icon: 'item_redstone', select: [px(0, 0, 0, 16, 2, 16)] }),
+  WIRE_ON: redstone(121, 'Redstone Dust', 'wire', { wire: true, on: true, tile: 'wire_on', icon: 'item_redstone', select: [px(0, 0, 0, 16, 2, 16)] }),
+  LEVER: redstone(122, 'Lever', 'source', { tile: 'lever', icon: 'item_lever', interactive: true,
+    shape: [px(5, 0, 4, 11, 3, 12), px(7, 3, 4, 9, 10, 6)], select: [px(4, 0, 3, 12, 11, 13)] }),
+  LEVER_ON: redstone(123, 'Lever', 'source', { on: true, tile: 'lever', icon: 'item_lever', interactive: true,
+    shape: [px(5, 0, 4, 11, 3, 12), px(7, 3, 10, 9, 10, 12)], select: [px(4, 0, 3, 12, 11, 13)] }),
+  BUTTON: redstone(124, 'Button', 'source', { tile: 'stone', icon: 'item_button', interactive: true,
+    shape: [px(5, 0, 6, 11, 3, 10)] }),
+  BUTTON_ON: redstone(125, 'Button', 'source', { on: true, tile: 'stone', icon: 'item_button', interactive: true,
+    shape: [px(5, 0, 6, 11, 1, 10)] }),
+  PLATE: redstone(126, 'Pressure Plate', 'source', { tile: 'smooth_stone', icon: 'item_plate', shape: [px(1, 0, 1, 15, 2, 15)] }),
+  PLATE_ON: redstone(127, 'Pressure Plate', 'source', { on: true, tile: 'smooth_stone', icon: 'item_plate', shape: [px(1, 0, 1, 15, 1, 15)] }),
+  LAMP: cube(128, 'Redstone Lamp', 'lamp_off', 0x6a4a2a, { redstone: 'consumer' }),
+  LAMP_ON: cube(129, 'Redstone Lamp', 'lamp_on', 0xffd27a, { redstone: 'consumer', light: 15, on: true }),
+  TNT: cube(130, 'TNT', 'tnt_side', 0xcc3322, { redstone: 'consumer', tiles: { top: 'tnt_top', side: 'tnt_side', bottom: 'tnt_top' } }),
+  TNT_PRIMED: cube(131, 'Primed TNT', 'tnt_primed', 0xffffff, { light: 8 }),
+  REDSTONE_ORE: cube(132, 'Redstone Ore', 'redstone_ore', 0xaa2222, { hardness: 2.0 }),
+  REDSTONE_TORCH: redstone(133, 'Redstone Torch', 'source', { on: true, tile: 'redstone_torch', icon: 'item_redstone_torch', light: 7,
+    tiles: { top: 'red_flame', side: 'redstone_torch', bottom: 'redstone_torch' },
+    shape: [px(7, 0, 7, 9, 10, 9)], select: [px(6, 0, 6, 10, 11, 10)] }),
+  REDSTONE_TORCH_OFF: redstone(134, 'Redstone Torch', 'source', { tile: 'redstone_torch_off', icon: 'item_redstone_torch',
+    shape: [px(7, 0, 7, 9, 10, 9)], select: [px(6, 0, 6, 10, 11, 10)] }),
+
+  // ---- Items (held in the inventory, never placed as a block) ----
+  WHEAT_SEEDS: { id: 140, name: 'Wheat Seeds', item: true, plants: 'wheat', color: 0x8fae4a, icon: 'item_seeds' },
+  WHEAT:       { id: 141, name: 'Wheat', item: true, color: 0xd9b84a, icon: 'item_wheat' },
+  CARROT:      { id: 142, name: 'Carrot', item: true, isFood: true, foodValue: 3, plants: 'carrot', color: 0xe67e22, icon: 'item_carrot' },
+  BREAD:       { id: 143, name: 'Bread', item: true, isFood: true, foodValue: 6, color: 0xc88a3c, icon: 'item_bread' },
+  COOKED_MEAT: { id: 144, name: 'Cooked Meat', item: true, isFood: true, foodValue: 8, color: 0x8a4a2a, icon: 'item_cooked_meat' },
+  WOODEN_HOE:  { id: 145, name: 'Wooden Hoe', item: true, isHoe: true, color: 0xc4a35a, icon: 'item_hoe_wood' },
+  STONE_HOE:   { id: 146, name: 'Stone Hoe', item: true, isHoe: true, color: 0x808080, icon: 'item_hoe_stone' },
+  BONE_MEAL:   { id: 147, name: 'Bone Meal', item: true, isBoneMeal: true, color: 0xf0f0e0, icon: 'item_bone_meal' },
 };
+
+// ---- Shaped and directional families --------------------------------------
+// The world stores only a block id per cell, so anything with a direction or a
+// state (stairs facing, door open/closed, crop stage) is its own id.
+
+function addBlock(key, def) { BLOCK[key] = def; return def; }
+const FACE_KEYS = ['N', 'E', 'S', 'W'];
+
+// Slabs: half blocks. `slabOf` is what two of them stacked turn into.
+function slab(id, key, name, full) {
+  addBlock(key, {
+    id, name, solid: true, transparent: true, shape: [px(0, 0, 0, 16, 8, 16)],
+    tiles: full.tiles, color: full.color, slabOf: full.id, flammable: full.flammable, icon: `slab_${full.tiles.side}`,
+  });
+}
+slab(65, 'PLANK_SLAB', 'Plank Slab', BLOCK.PLANKS);
+slab(66, 'COBBLE_SLAB', 'Cobble Slab', BLOCK.COBBLE);
+slab(67, 'STONE_BRICK_SLAB', 'Stone Brick Slab', BLOCK.STONE_BRICKS);
+slab(68, 'SANDSTONE_SLAB', 'Sandstone Slab', BLOCK.SANDSTONE);
+
+// Stairs: ids base..base+3 = climbing towards north, east, south, west.
+const STAIR_BOXES = [px(0, 0, 0, 16, 8, 16), px(0, 8, 0, 16, 16, 8)];
+function stairs(base, key, name, full) {
+  for (let f = 0; f < 4; f++) {
+    addBlock(f === 0 ? key : `${key}_${FACE_KEYS[f]}`, {
+      id: base + f, name, solid: true, transparent: true, shape: rotateBoxes(STAIR_BOXES, f),
+      tiles: full.tiles, color: full.color, stairs: base, facing: f, flammable: full.flammable, icon: `stairs_${full.tiles.side}`,
+    });
+  }
+}
+stairs(69, 'PLANK_STAIRS', 'Plank Stairs', BLOCK.PLANKS);
+stairs(73, 'COBBLE_STAIRS', 'Cobble Stairs', BLOCK.COBBLE);
+stairs(77, 'STONE_BRICK_STAIRS', 'Stone Brick Stairs', BLOCK.STONE_BRICKS);
+stairs(81, 'SANDSTONE_STAIRS', 'Sandstone Stairs', BLOCK.SANDSTONE);
+
+// Doors: two cells tall. id = DOOR_BASE + facing*4 + (top ? 2 : 0) + (open ? 1 : 0).
+export const DOOR_BASE = 85;
+export function doorId(facing, top, open) {
+  return DOOR_BASE + facing * 4 + (top ? 2 : 0) + (open ? 1 : 0);
+}
+for (let f = 0; f < 4; f++) {
+  for (const top of [false, true]) {
+    for (const open of [false, true]) {
+      const box = open ? px(0, 0, 0, 3, 16, 16) : px(0, 0, 13, 16, 16, 16);
+      const tile = top ? 'door_top' : 'door_bottom';
+      addBlock(f === 0 && !top && !open ? 'DOOR' : `DOOR_${FACE_KEYS[f]}${top ? '_TOP' : ''}${open ? '_OPEN' : ''}`, {
+        id: doorId(f, top, open), name: 'Door', solid: !open, transparent: true, interactive: true,
+        shape: rotateBoxes([box], f), tiles: { top: 'planks', side: tile, bottom: 'planks' }, color: 0xb08a4a,
+        door: { facing: f, top, open }, icon: 'item_door', needsFloor: !top,
+      });
+    }
+  }
+}
+
+// Torches: one that stands on the floor and four that hang on a wall.
+// `attach` is the direction (N/E/S/W) of the block a wall torch hangs on.
+addBlock('TORCH', {
+  id: 60, name: 'Torch', solid: false, transparent: true, light: 14, needsFloor: true, torch: true,
+  shape: [px(7, 0, 7, 9, 10, 9)], select: [px(6, 0, 6, 10, 11, 10)],
+  tiles: { top: 'flame', side: 'torch', bottom: 'torch' }, color: 0xffc040, icon: 'item_torch',
+});
+for (let f = 0; f < 4; f++) {
+  addBlock(`WALL_TORCH_${FACE_KEYS[f]}`, {
+    id: 61 + f, name: 'Torch', solid: false, transparent: true, light: 14, attach: f, torch: true,
+    shape: rotateBoxes([px(7, 3, 0, 9, 13, 2)], f), select: rotateBoxes([px(5, 2, 0, 11, 14, 5)], f),
+    tiles: { top: 'flame', side: 'wall_torch', bottom: 'wall_torch' }, color: 0xffc040, icon: 'item_torch',
+  });
+}
+
+// Crops: four growth stages each, drawn as two crossed planes on farmland.
+function crop(base, key, name, kind, color) {
+  for (let stage = 0; stage < 4; stage++) {
+    addBlock(`${key}_${stage}`, {
+      id: base + stage, name, solid: false, transparent: true, crossQuads: true,
+      select: [px(1, 0, 1, 15, 4 + stage * 3, 15)],
+      tiles: { top: `${kind}_${stage}`, side: `${kind}_${stage}`, bottom: `${kind}_${stage}` },
+      color, crop: { kind, stage, base },
+    });
+  }
+}
+crop(111, 'WHEAT_CROP', 'Wheat Crop', 'wheat', 0xd9b84a);
+crop(115, 'CARROT_CROP', 'Carrot Crop', 'carrot', 0x4aa03a);
+export const CROP_BASE = { wheat: 111, carrot: 115 };
+
+// ---- Fittings: ladder, fence, gate, pane, trapdoor, bed, sign --------------
+const WOODEN = { material: 'wood', flammable: true, color: 0xb08a4a };
+
+// `attach` is the direction of the wall the ladder is fixed to.
+for (let f = 0; f < 4; f++) {
+  addBlock(f === 0 ? 'LADDER' : `LADDER_${FACE_KEYS[f]}`, {
+    ...WOODEN, id: 150 + f, name: 'Ladder', solid: false, transparent: true, attach: f, ladder: true,
+    shape: rotateBoxes([px(0, 0, 0, 16, 16, 1)], f), select: rotateBoxes([px(0, 0, 0, 16, 16, 3)], f),
+    tiles: { top: 'ladder', side: 'ladder', bottom: 'ladder' }, icon: 'item_ladder',
+  });
+}
+
+// Fences and panes grow arms towards neighbours they connect to (see shapeBoxes).
+addBlock('FENCE', {
+  ...WOODEN, id: 154, name: 'Fence', solid: true, transparent: true, connects: 'fence', tall: true,
+  shape: [px(6, 0, 6, 10, 16, 10)], tiles: { top: 'planks', side: 'planks', bottom: 'planks' }, icon: 'item_fence',
+});
+addBlock('GLASS_PANE', {
+  id: 159, name: 'Glass Pane', solid: true, transparent: true, connects: 'pane', color: 0xdfefff,
+  shape: [px(7, 0, 7, 9, 16, 9)], tiles: { top: 'glass', side: 'glass', bottom: 'glass' }, icon: 'item_pane',
+});
+
+// Gates: id = 155 + axis*2 + open. Axis 0 spans east-west, axis 1 north-south.
+const GATE_POSTS = [px(0, 5, 7, 2, 16, 9), px(14, 5, 7, 16, 16, 9)];
+const GATE_CLOSED = [...GATE_POSTS, px(2, 6, 7, 14, 9, 9), px(2, 12, 7, 14, 15, 9), px(6, 9, 7, 10, 12, 9)];
+const GATE_OPEN = [...GATE_POSTS, px(0, 6, 9, 2, 9, 15), px(0, 12, 9, 2, 15, 15), px(14, 6, 9, 16, 9, 15), px(14, 12, 9, 16, 15, 15)];
+for (let axis = 0; axis < 2; axis++) {
+  for (const open of [false, true]) {
+    addBlock(`FENCE_GATE${axis ? '_Z' : ''}${open ? '_OPEN' : ''}`, {
+      ...WOODEN, id: 155 + axis * 2 + (open ? 1 : 0), name: 'Fence Gate', solid: !open, transparent: true,
+      interactive: true, openable: true, open, toggle: 155 + axis * 2 + (open ? 0 : 1), gate: true, tall: !open,
+      shape: rotateBoxes(open ? GATE_OPEN : GATE_CLOSED, axis), select: rotateBoxes([px(0, 0, 6, 16, 16, 10)], axis),
+      collide: rotateBoxes([px(0, 0, 6, 16, 24, 10)], axis),
+      tiles: { top: 'planks', side: 'planks', bottom: 'planks' }, icon: 'item_gate',
+    });
+  }
+}
+
+// Trapdoors: id = 160 + facing*2 + open.
+for (let f = 0; f < 4; f++) {
+  for (const open of [false, true]) {
+    addBlock(f === 0 && !open ? 'TRAPDOOR' : `TRAPDOOR_${FACE_KEYS[f]}${open ? '_OPEN' : ''}`, {
+      ...WOODEN, id: 160 + f * 2 + (open ? 1 : 0), name: 'Trapdoor', solid: true, transparent: true,
+      interactive: true, openable: true, open, toggle: 160 + f * 2 + (open ? 0 : 1), facing: f,
+      shape: open ? rotateBoxes([px(0, 0, 13, 16, 16, 16)], f) : [px(0, 0, 0, 16, 3, 16)],
+      tiles: { top: 'trapdoor', side: 'trapdoor', bottom: 'trapdoor' }, icon: 'item_trapdoor',
+    });
+  }
+}
+
+// Beds: two cells. id = 168 + facing*2 + head; facing points from foot to head.
+export const BED_BASE = 168;
+for (let f = 0; f < 4; f++) {
+  for (const head of [false, true]) {
+    addBlock(f === 0 && !head ? 'BED' : `BED_${FACE_KEYS[f]}${head ? '_HEAD' : ''}`, {
+      ...WOODEN, id: BED_BASE + f * 2 + (head ? 1 : 0), name: 'Bed', solid: true, transparent: true,
+      interactive: true, bed: { facing: f, head }, shape: [px(0, 0, 0, 16, 9, 16)],
+      tiles: { top: head ? 'bed_head' : 'bed_foot', side: 'bed_side', bottom: 'planks' }, color: 0xb83a30, icon: 'item_bed',
+    });
+  }
+}
+
+// Signs: 176+f stands on the floor with its front towards f, 180+f hangs on the wall at f.
+for (let f = 0; f < 4; f++) {
+  const sign = { ...WOODEN, name: 'Sign', solid: false, transparent: true, sign: true, interactive: true,
+    tiles: { top: 'planks', side: 'planks', bottom: 'planks' }, icon: 'item_sign' };
+  addBlock(f === 0 ? 'SIGN' : `SIGN_${FACE_KEYS[f]}`, {
+    ...sign, id: 176 + f, facing: f, needsFloor: true,
+    shape: rotateBoxes([px(0, 7, 7, 16, 15, 9), px(7, 0, 7, 9, 7, 9)], f),
+  });
+  addBlock(`WALL_SIGN_${FACE_KEYS[f]}`, {
+    ...sign, id: 180 + f, attach: f, shape: rotateBoxes([px(0, 4, 0, 16, 12, 2)], f),
+  });
+}
+
+addBlock('BUCKET', { id: 184, name: 'Bucket', item: true, bucket: 'empty', color: 0xbfbfbf, icon: 'item_bucket' });
+addBlock('WATER_BUCKET', { id: 185, name: 'Water Bucket', item: true, bucket: 'water', color: 0x3a7bd5, icon: 'item_water_bucket' });
+
+// Axes and shovels only speed up their own material; a pickaxe speeds anything.
+[['WOODEN', 'Wooden', 'wood', 2.0, 0xc4a35a], ['STONE', 'Stone', 'stone', 3.5, 0x808080],
+  ['IRON', 'Iron', 'iron', 4.5, 0xd8d0c0], ['DIAMOND', 'Diamond', 'diamond', 6.0, 0x9be7ff]].forEach(([key, name, tile, speed, color], i) => {
+  addBlock(`${key}_AXE`, { id: 186 + i, name: `${name} Axe`, item: true, isTool: true, mines: 'wood', toolSpeed: speed, color, icon: `item_axe_${tile}` });
+  addBlock(`${key}_SHOVEL`, { id: 190 + i, name: `${name} Shovel`, item: true, isTool: true, mines: 'soil', toolSpeed: speed, color, icon: `item_shovel_${tile}` });
+});
+
+for (const [key, b] of Object.entries(BLOCK)) {
+  if (b.door || /^(WOOD|PLANKS|CRAFTING_TABLE|BOOKSHELF|CHEST)$|^PLANK_(SLAB|STAIRS)/.test(key)) b.material = 'wood';
+  if (/^(GRASS|DIRT|SAND|SNOW|GRAVEL|CLAY|FARMLAND)$/.test(key)) b.material = 'soil';
+}
+
+// ---- Living world -----------------------------------------------------------
+// Water: BLOCK.WATER is a source; flowing water is a level 1-7 (distance from
+// the source) or FALLING (fed from above). The world rules add and remove them.
+export const FLOW_BASE = 200;
+export const FALLING_WATER = 207;
+for (let i = 0; i < 8; i++) {
+  addBlock(i === 7 ? 'WATER_FALLING' : `WATER_${i + 1}`, {
+    id: FLOW_BASE + i, name: 'Water', solid: false, transparent: true, fluid: true, replaceable: true,
+    tiles: BLOCK.WATER.tiles, color: BLOCK.WATER.color,
+  });
+}
+export function isWater(id) { return id === BLOCK.WATER.id || (id >= FLOW_BASE && id <= FALLING_WATER); }
+
+// Leaves a player put down stay; only the leaves of a tree wither.
+addBlock('PLACED_LEAVES', { ...BLOCK.LEAVES, id: 210 });
+addBlock('SAPLING', {
+  id: 211, name: 'Sapling', solid: false, transparent: true, crossQuads: true, sapling: true, needsFloor: true,
+  select: [px(3, 0, 3, 13, 13, 13)], tiles: { top: 'sapling', side: 'sapling', bottom: 'sapling' }, color: 0x4a9a3a,
+});
+
+// ---- Electronics ------------------------------------------------------------
+// Repeater: passes a signal one way, after a delay. The id holds which way it
+// points, how long it waits (1-4) and whether it is on.
+export const REPEATER_BASE = 212;
+export const repeaterId = (facing, delay, on) => REPEATER_BASE + facing * 8 + (delay - 1) * 2 + (on ? 1 : 0);
+for (let f = 0; f < 4; f++) {
+  for (let delay = 1; delay <= 4; delay++) {
+    for (const on of [false, true]) {
+      const back = 5 + (delay - 1) * 2;
+      addBlock(f === 0 && delay === 1 && !on ? 'REPEATER' : `REPEATER_${f}_${delay}_${on ? 'ON' : 'OFF'}`, redstone(
+        repeaterId(f, delay, on), 'Repeater', 'repeater', {
+          on, repeater: { facing: f, delay }, interactive: true, tile: on ? 'repeater_on' : 'repeater_off', icon: 'item_repeater',
+          shape: rotateBoxes([px(0, 0, 0, 16, 2, 16), px(7, 2, 2, 9, 7, 4), px(7, 2, back, 9, 7, back + 2)], f),
+          select: [px(0, 0, 0, 16, 4, 16)],
+        }));
+    }
+  }
+}
+
+// Redstone torches on a wall; `attach` is where the wall is, as for plain torches.
+export const REDSTONE_WALL_BASE = 244;
+for (let f = 0; f < 4; f++) {
+  for (const on of [true, false]) {
+    addBlock(`REDSTONE_WALL_TORCH_${FACE_KEYS[f]}${on ? '' : '_OFF'}`, redstone(
+      REDSTONE_WALL_BASE + f * 2 + (on ? 0 : 1), 'Redstone Torch', 'source', {
+        on, attach: f, redstoneTorch: true, light: on ? 7 : 0, icon: 'item_redstone_torch',
+        tile: on ? 'redstone_torch' : 'redstone_torch_off',
+        shape: rotateBoxes([px(7, 3, 0, 9, 13, 3)], f), select: rotateBoxes([px(5, 2, 0, 11, 14, 5)], f),
+      }));
+  }
+}
+BLOCK.REDSTONE_TORCH.redstoneTorch = true;
+BLOCK.REDSTONE_TORCH_OFF.redstoneTorch = true;
+
+addBlock('REDSTONE_BLOCK', cube(252, 'Redstone Block', 'redstone_block', 0xc01818, { redstone: 'source', on: true }));
+
+// Pistons point north, east, south, west or up. The head is its own block.
+export const PISTON_DIRS = [...DIRS, [0, 1, 0]];
+const PISTON_IDS = [101, 102, 103, 104, 105, 106, 107, 108, 109, 119, 135, 136, 137, 138, 139, 148, 149,
+  194, 195, 196, 197, 198, 199, 208, 209];
+export const pistonId = (facing, sticky, extended) => PISTON_IDS[((sticky ? 2 : 0) + (extended ? 1 : 0)) * 5 + facing];
+export const pistonHeadId = (facing) => PISTON_IDS[20 + facing];
+const turned = (boxes, f) => (f < 4 ? rotateBoxes(boxes, f) : null);
+for (const sticky of [false, true]) {
+  for (const extended of [false, true]) {
+    for (let f = 0; f < 5; f++) {
+      const body = extended ? px(0, 0, 4, 16, 16, 16) : px(0, 0, 4, 16, 16, 16);
+      const plate = px(0, 0, 0, 16, 16, 3);
+      const upright = extended ? [px(0, 0, 0, 16, 12, 16)] : [px(0, 0, 0, 16, 12, 16), px(0, 13, 0, 16, 16, 16)];
+      const first = f === 0 && !extended;
+      addBlock(first ? (sticky ? 'STICKY_PISTON' : 'PISTON') : `PISTON_${sticky ? 'S' : 'N'}_${f}_${extended ? 1 : 0}`, {
+        id: pistonId(f, sticky, extended), name: sticky ? 'Sticky Piston' : 'Piston', solid: true, transparent: true,
+        redstone: 'piston', piston: { facing: f, sticky, extended }, color: sticky ? 0x6f9a3a : 0xa8884a,
+        shape: f < 4 ? turned(extended ? [body] : [body, plate], f) : upright,
+        tiles: { top: sticky && f === 4 ? 'piston_sticky' : 'piston_face', side: 'piston_side', bottom: 'piston_side' },
+        icon: sticky ? 'item_sticky_piston' : 'item_piston',
+      });
+    }
+  }
+}
+for (let f = 0; f < 5; f++) {
+  addBlock(`PISTON_HEAD_${f}`, {
+    id: pistonHeadId(f), name: 'Piston Head', solid: true, transparent: true, pistonHead: { facing: f }, color: 0xa8884a,
+    shape: f < 4 ? turned([px(0, 0, 0, 16, 16, 4), px(6, 6, 4, 10, 10, 20)], f) : [px(0, 12, 0, 16, 16, 16), px(6, -4, 6, 10, 12, 10)],
+    tiles: { top: 'piston_face', side: 'piston_side', bottom: 'piston_side' },
+  });
+}
+
+/** True for a block a piston can move. */
+export function isPushable(id) {
+  const b = getBlock(id);
+  return !!b && b.solid === true && id !== BLOCK.BEDROCK.id && !b.isChest && !b.isFurnace && !b.door && !b.bed
+    && !b.openable && !b.pistonHead && !b.piston?.extended;
+}
+
+// Things that rest on the block below and fall off when it goes away.
+for (const b of [BLOCK.WIRE, BLOCK.WIRE_ON, BLOCK.LEVER, BLOCK.LEVER_ON, BLOCK.BUTTON, BLOCK.BUTTON_ON,
+  BLOCK.PLATE, BLOCK.PLATE_ON, BLOCK.REDSTONE_TORCH, BLOCK.REDSTONE_TORCH_OFF, BLOCK.RED_FLOWER, BLOCK.YELLOW_FLOWER,
+  BLOCK.TALL_GRASS]) b.needsFloor = true;
+for (let id = REPEATER_BASE; id < REPEATER_BASE + 32; id++) Object.values(BLOCK).find((b) => b.id === id).needsFloor = true;
+for (const b of [BLOCK.AIR, BLOCK.WATER, BLOCK.TALL_GRASS, BLOCK.FIRE]) b.replaceable = true;
+BLOCK.FIRE.light = 13;
 
 export const HOTBAR_BLOCKS = [
   BLOCK.GRASS, BLOCK.DIRT, BLOCK.STONE, BLOCK.WOOD,
@@ -126,6 +479,142 @@ export function getBlock(id) {
   return BLOCK_BY_ID[id] || null;
 }
 
+/** Boxes a player bumps into, or null when you can walk through the cell. */
+export function collisionBoxes(id, at = null) {
+  if (!isSolid(id)) return null;
+  const b = getBlock(id);
+  if (b.connects) return connectedBoxes(b, at, 'collide');
+  return b.collide || b.shape || FULL_BOX;
+}
+
+/** What is drawn for a shaped block. `at(dx, dz)` gives the id of a side neighbour. */
+export function shapeBoxes(id, at = null) {
+  const b = getBlock(id);
+  return b.connects ? connectedBoxes(b, at, 'draw') : b.shape;
+}
+
+function connectsTo(kind, id) {
+  const b = getBlock(id);
+  if (!b) return false;
+  if (b.connects === kind) return true;
+  if (kind === 'fence') return b.gate === true || isSturdy(id);
+  return id === BLOCK.GLASS.id || isSturdy(id);
+}
+
+// Post plus one arm (drawn towards north, rotated) per connected side.
+const PARTS = {
+  fence: {
+    draw: [[px(6, 0, 6, 10, 16, 10)], [px(7, 6, 0, 9, 9, 6), px(7, 12, 0, 9, 15, 6)]],
+    collide: [[px(6, 0, 6, 10, 24, 10)], [px(6, 0, 0, 10, 24, 6)]],
+    select: [[px(6, 0, 6, 10, 16, 10)], [px(6, 0, 0, 10, 16, 6)]],
+  },
+  pane: {
+    draw: [[px(7, 0, 7, 9, 16, 9)], [px(7, 0, 0, 9, 16, 7)]],
+    collide: [[px(7, 0, 7, 9, 16, 9)], [px(7, 0, 0, 9, 16, 7)]],
+    select: [[px(6, 0, 6, 10, 16, 10)], [px(6, 0, 0, 10, 16, 6)]],
+  },
+};
+function connectedBoxes(b, at, use) {
+  const [post, arm] = PARTS[b.connects][use];
+  if (!at) return post;
+  const out = [...post];
+  for (let f = 0; f < 4; f++) {
+    if (connectsTo(b.connects, at(DIRS[f][0], DIRS[f][2]))) out.push(...rotateBoxes(arm, f));
+  }
+  return out;
+}
+
+/** Can a mob not walk into a cell holding `id` that sits on `below`? Fences are 1.5 tall. */
+export function blocksMob(id, below) {
+  return isSolid(id) || getBlock(below)?.tall === true;
+}
+
+/** Boxes the crosshair can hit (also the outline drawn around the target). */
+export function selectionBoxes(id, at = null) {
+  const b = getBlock(id);
+  if (!b) return FULL_BOX;
+  if (b.connects) return connectedBoxes(b, at, 'select');
+  return b.select || b.shape || FULL_BOX;
+}
+
+/** A full opaque-or-glass cube that torches, wires, doors etc. can rest against. */
+export function isSturdy(id) {
+  const b = getBlock(id);
+  return !!b && b.solid === true && !b.shape && id !== BLOCK.LEAVES.id && id !== BLOCK.CACTUS.id;
+}
+
+// The id the inventory holds for a placed block (one entry per family, not one
+// per direction or state).
+const CANONICAL = new Map([
+  [121, 120], [123, 122], [125, 124], [127, 126], [129, 128], [134, 133],
+]);
+export function canonicalId(id) {
+  const b = getBlock(id);
+  if (!b) return id;
+  if (b.stairs !== undefined) return b.stairs;
+  if (b.door) return BLOCK.DOOR.id;
+  if (b.repeater) return BLOCK.REPEATER.id;
+  if (b.redstoneTorch) return BLOCK.REDSTONE_TORCH.id;
+  if (b.piston) return b.piston.sticky ? BLOCK.STICKY_PISTON.id : BLOCK.PISTON.id;
+  if (b.torch) return BLOCK.TORCH.id;
+  if (b.ladder) return BLOCK.LADDER.id;
+  if (b.gate) return BLOCK.FENCE_GATE.id;
+  if (b.bed) return BLOCK.BED.id;
+  if (b.sign) return BLOCK.SIGN.id;
+  if (b.openable) return BLOCK.TRAPDOOR.id;
+  if (isWater(id)) return BLOCK.WATER.id;
+  if (id === BLOCK.PLACED_LEAVES.id) return BLOCK.LEAVES.id;
+  return CANONICAL.get(id) ?? id;
+}
+
+/** What breaking this block gives back, as [{ id, count }]. */
+// ---- Mining tiers -----------------------------------------------------------
+// Stone gives nothing to bare hands; better ores need a better pickaxe.
+const PICK_TIER = { WOODEN_PICKAXE: 1, STONE_PICKAXE: 2, IRON_PICKAXE: 3, DIAMOND_PICKAXE: 4 };
+const TIER_NAME = ['', 'wooden', 'stone', 'iron', 'diamond'];
+
+export function harvestTier(id) {
+  if (id === BLOCK.DIAMOND.id || id === BLOCK.GOLD.id || id === BLOCK.REDSTONE_ORE.id) return 3;
+  if (id === BLOCK.IRON.id) return 2;
+  const b = getBlock(id);
+  return b && !b.item && /\b(Stone|Cobble|Sandstone|Bricks?|Furnace|Ore)\b/.test(b.name) ? 1 : 0;
+}
+
+/** What is missing to get a drop from this block, e.g. "stone pickaxe", or null. */
+export function toolNeeded(id, heldId) {
+  const tier = harvestTier(id);
+  const held = Object.keys(PICK_TIER).find((k) => BLOCK[k].id === heldId);
+  return tier > (held ? PICK_TIER[held] : 0) ? `${TIER_NAME[tier]} pickaxe` : null;
+}
+
+export function getDrops(id, random = Math.random) {
+  const one = (i, count = 1) => [{ id: i, count }];
+  const between = (min, max) => min + Math.floor(random() * (max - min + 1));
+  const b = getBlock(id);
+  if (!b || id === BLOCK.AIR.id || isWater(id) || id === BLOCK.BEDROCK.id
+    || id === BLOCK.FIRE.id || id === BLOCK.TNT_PRIMED.id || b.pistonHead) return [];
+  if (b.crop) {
+    const ripe = b.crop.stage === 3;
+    if (b.crop.kind === 'carrot') return one(BLOCK.CARROT.id, ripe ? between(2, 3) : 1);
+    return ripe ? [{ id: BLOCK.WHEAT.id, count: 1 }, { id: BLOCK.WHEAT_SEEDS.id, count: between(1, 2) }] : one(BLOCK.WHEAT_SEEDS.id);
+  }
+  if (id === BLOCK.STONE.id) return one(BLOCK.COBBLE.id);
+  if (id === BLOCK.FARMLAND.id) return one(BLOCK.DIRT.id);
+  if (id === BLOCK.REDSTONE_ORE.id) return one(BLOCK.WIRE.id, between(3, 5));
+  if (id === BLOCK.LEAVES.id) {
+    const out = [{ id, count: 1 }];
+    if (random() < 0.15) out.push({ id: BLOCK.APPLE.id, count: 1 });
+    if (random() < 0.08) out.push({ id: BLOCK.SAPLING.id, count: 1 });
+    return out;
+  }
+  if (id === BLOCK.TALL_GRASS.id) {
+    const roll = random();
+    if (roll < 0.06) return one(BLOCK.CARROT.id);
+    return roll < 0.46 ? one(BLOCK.WHEAT_SEEDS.id) : [];
+  }
+  return one(canonicalId(id));
+}
+
 export function getBlockColor(blockId, face) {
   const b = getBlock(blockId);
   if (!b) return 0xffffff;
@@ -148,13 +637,13 @@ const RAW_MEAT_LOOT = { id: BLOCK.RAW_MEAT.id, min: 1, max: 2 };
 export const MOB_TYPES = {
   PIG:     { id: 'pig',     name: 'Pig',     colors: { body: 0xf2b0b0, head: 0xe89a9a, leg: 0xc68080 }, maxHealth: 10, loot: [RAW_MEAT_LOOT] },
   COW:     { id: 'cow',     name: 'Cow',     colors: { body: 0x6a4a32, head: 0x4a3322, leg: 0x5a3f2c, spot: 0xeeeedd }, maxHealth: 10, loot: [RAW_MEAT_LOOT, { id: BLOCK.LEATHER.id, min: 0, max: 2 }] },
-  SHEEP:   { id: 'sheep',   name: 'Sheep',   colors: { body: 0xeeeef0, head: 0xd6d2c8, leg: 0xb8b4aa }, maxHealth: 8, loot: [RAW_MEAT_LOOT] },
+  SHEEP:   { id: 'sheep',   name: 'Sheep',   colors: { body: 0xeeeef0, head: 0xd6d2c8, leg: 0xb8b4aa }, maxHealth: 8, loot: [RAW_MEAT_LOOT, { id: BLOCK.WOOL.id, min: 1, max: 2 }] },
   CHICKEN: { id: 'chicken', name: 'Chicken', colors: { body: 0xfaf3e0, head: 0xfafafa, beak: 0xff9a00, leg: 0xff9a00 }, maxHealth: 4, loot: [{ id: BLOCK.RAW_MEAT.id, min: 1, max: 1 }] },
   FOXFLY:  { id: 'foxfly',  name: 'Emberfox', colors: { body: 0xff7a2c, head: 0xff9a4a, leg: 0xb84a1a, glow: 0xffe066 }, maxHealth: 6 },
   WRAITH:  {
     id: 'wraith', name: 'Wraith',
     colors: { body: 0x241a30, head: 0x150f1c, leg: 0x0d0912, eye: 0x8a2be2, glow: 0xb266ff },
-    maxHealth: 20, hostile: true, attackDamage: 3, attackRange: 1.3, aggroRange: 14, chaseSpeed: 2.6,
+    maxHealth: 20, loot: [{ id: BLOCK.BONE_MEAL.id, min: 1, max: 3 }], hostile: true, attackDamage: 3, attackRange: 1.3, aggroRange: 14, chaseSpeed: 2.6,
   },
   // Villagers never enter the ambient wildlife spawn pool (pickMobType in
   // mobs.js skips anything flagged noAmbientSpawn) - they only ever appear
@@ -178,6 +667,8 @@ export const VILLAGER_PROFESSIONS = {
     trades: [
       { give: { id: BLOCK.COAL.id, count: 3 }, get: { id: BLOCK.APPLE.id, count: 5 } },
       { give: { id: BLOCK.COAL.id, count: 3 }, get: { id: BLOCK.RAW_MEAT.id, count: 3 } },
+      { give: { id: BLOCK.APPLE.id, count: 2 }, get: { id: BLOCK.WHEAT_SEEDS.id, count: 4 } },
+      { give: { id: BLOCK.APPLE.id, count: 3 }, get: { id: BLOCK.CARROT.id, count: 2 } },
     ],
   },
   ARMORER: {

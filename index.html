@@ -62,7 +62,8 @@
 
     <div id="help">
       <div><b>WASD</b> move &nbsp; <b>Space</b> jump/swim &nbsp; <b>Shift</b> sprint</div>
-      <div><b>Mouse</b> look &nbsp; <b>Left click</b> mine &nbsp; <b>Right click</b> place</div>
+      <div><b>Mouse</b> look &nbsp; <b>Left click</b> mine &nbsp; <b>Right click</b> place / use / eat / feed</div>
+      <div><b>E</b> recipe book &nbsp; <b>Shift + right click</b> place on a chest, door or table</div>
       <div><b>1-9</b> hotbar slot &nbsp; <b>E</b> inventory &nbsp; <b>K</b> AI Agent &nbsp; <b>R</b> fly &nbsp; <b>F</b> fog</div>
       <div><b>Esc</b> pause menu</div>
     </div>
@@ -121,6 +122,15 @@
 
   <!-- Inventory & Crafting Modal -->
   <div id="inventoryModal" class="modal hidden">
+    <div class="book-window inventory-window">
+      <div class="inventory-header"><span>📖 Recipe Book</span></div>
+      <div class="book-tabs">
+        <button type="button" id="bookTabRecipes" class="book-tab active">Recipes</button>
+        <button type="button" id="bookTabAll" class="book-tab hidden">All items</button>
+      </div>
+      <input type="text" id="bookSearch" placeholder="Search..." autocomplete="off" />
+      <div id="bookList"></div>
+    </div>
     <div class="inventory-window">
       <div class="inventory-header">
         <span id="inventoryTitle">Crafting & Inventory</span>
@@ -156,6 +166,32 @@
       </div>
     </div>
   </div>
+
+  <!-- Chest Modal -->
+  <div id="chestModal" class="modal hidden">
+    <div class="inventory-window">
+      <div class="inventory-header">
+        <span>Chest</span>
+        <button id="closeChestBtn">✕</button>
+      </div>
+      <div id="chestGrid" class="grid-9x3"></div>
+      <div class="section-label">Inventory Storage</div>
+      <div id="chestStorageGrid" class="grid-9x3"></div>
+      <div class="section-label">Hotbar</div>
+      <div id="chestHotbarGrid" class="grid-9x1"></div>
+    </div>
+  </div>
+
+  <!-- Sign editor -->
+  <div id="signModal" class="modal hidden">
+    <div class="inventory-window sign-window">
+      <div class="inventory-header"><span>Write on the sign</span></div>
+      <textarea id="signText" rows="4" cols="15" maxlength="63" spellcheck="false" placeholder="Up to 4 lines"></textarea>
+      <button type="button" id="signDoneBtn">Done</button>
+    </div>
+  </div>
+
+  <div id="cursorItem"></div>
 
   <!-- Furnace Modal -->
   <div id="furnaceModal" class="modal hidden">

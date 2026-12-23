@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { BLOCK, isSolid, MOB_TYPES, VILLAGER_PROFESSIONS } from './blocks.js';
+import { clearSight } from './raycast.js';
+import { BLOCK, blocksMob, isWater, MOB_TYPES, VILLAGER_PROFESSIONS } from './blocks.js';
 import { audio } from './audio.js';
+import { stepBreeding, MAX_KEPT_ANIMALS } from './animals.js';
 
 const MOB_GRAVITY = -28;
 const HURT_FLASH_DURATION = 0.25;
@@ -191,6 +193,11 @@ export class Mob {
     this.leg4 = leg4;
   }
 
+  setBaby(on) {
+    this.baby = on;
+    this.group.scale.setScalar(on ? 0.55 : 1);
+  }
+
   pickWander() {
     const a = Math.random() * Math.PI * 2;
     this.wanderDir.set(Math.cos(a), 0, Math.sin(a));
@@ -262,7 +269,15 @@ export class Mob {
 
     // Water Buoyancy: Mobs float upward in water!
     const checkBlock = world.getBlockAt(Math.floor(this.position.x), Math.floor(this.position.y), Math.floor(this.position.z));
-    this.inWater = (checkBlock === BLOCK.WATER.id);
+    this.inWater = isWater(checkBlock);
+    // Fire burns animals and monsters too.
+    this.burnTimer = checkBlock === BLOCK.FIRE.id ? (this.burnTimer || 0) + dt : 0;
+    if (this.burnTimer >= 0.5) {
+      this.burnTimer = 0;
+      this.health -= 1;
+      this.hurtFlashT = HURT_FLASH_DURATION;
+      if (this.health <= 0) this.dead = true;
+    }
 
     const pos = this.position;
     const distToPlayer = playerPos ? pos.distanceTo(playerPos) : Infinity;
@@ -278,7 +293,8 @@ export class Mob {
       this.group.rotation.y = THREE.MathUtils.lerp(this.group.rotation.y, angleToPlayer, dt * 6);
 
       this.attackCooldownT = Math.max(0, this.attackCooldownT - dt);
-      if (distToPlayer < (this.def.attackRange || 1.3) && this.attackCooldownT <= 0) {
+      if (distToPlayer < (this.def.attackRange || 1.3) && this.attackCooldownT <= 0
+        && clearSight((x, y, z) => world.getBlockAt(x, y, z), { x: pos.x, y: pos.y + 0.9, z: pos.z }, { x: playerPos.x, y: playerPos.y + 0.9, z: playerPos.z })) {
         this.attackCooldownT = 1.0;
         if (player && player.takeDamage) {
           player.takeDamage(this.def.attackDamage || 2, this.def.name);
@@ -400,7 +416,7 @@ export class Mob {
     for (let bx = minX; bx <= maxX; bx++) {
       for (let by = minY; by <= maxY; by++) {
         for (let bz = minZ; bz <= maxZ; bz++) {
-          if (isSolid(world.getBlockAt(bx, by, bz))) return true;
+          if (blocksMob(world.getBlockAt(bx, by, bz), world.getBlockAt(bx, by - 1, bz))) return true;
         }
       }
     }
@@ -455,7 +471,11 @@ export class MobManager {
     this.mobs.length = 0;
   }
 
-  netSpawn(id, type, x, y, z, yaw = 0) {
+  netGrow(id) {
+    this.netMobs.get(id)?.setBaby(false);
+  }
+
+  netSpawn(id, type, x, y, z, yaw = 0, baby = false) {
     if (this.netMobs.has(id)) return;
     const pos = new THREE.Vector3(x, y, z);
     const mob = new Mob(type, pos, { networked: true, id });
@@ -463,6 +483,7 @@ export class MobManager {
     mob.targetYaw = yaw;
     mob.group.position.copy(pos);
     mob.group.rotation.y = yaw;
+    if (baby) mob.setBaby(true);
     this.scene.add(mob.group);
     this.netMobs.set(id, mob);
   }
@@ -550,6 +571,15 @@ export class MobManager {
       return;
     }
     const playerPos = player.position;
+    stepBreeding(this.mobs, dt, (type, a, b) => {
+      if (this.mobs.filter((m) => m.kept).length >= MAX_KEPT_ANIMALS) return;
+      const baby = new Mob(type, a.position.clone().lerp(b.position, 0.5));
+      baby.kept = true;
+      baby.growLeft = 120;
+      baby.setBaby(true);
+      this.scene.add(baby.group);
+      this.mobs.push(baby);
+    }, (m) => m.setBaby(false));
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && this.mobs.length < 30) {
       this.spawnOne(playerPos, sunIntensity);
@@ -560,7 +590,7 @@ export class MobManager {
       m.update(dt, this.world, player);
 
       if (m.dead) {
-        if (m.def.loot && this.itemManager) {
+        if (m.def.loot && this.itemManager && !m.baby) {
           for (const entry of m.def.loot) {
             const count = entry.min + Math.floor(Math.random() * (entry.max - entry.min + 1));
             for (let d = 0; d < count; d++) this.itemManager.spawnDrop(entry.id, m.position);
@@ -579,7 +609,7 @@ export class MobManager {
       // villager spawned at world-gen time was deleted on the very first
       // update() tick after loop() started, since 100% of them started out
       // beyond the ambient-wildlife despawn radius below.
-      if (m.def.id === 'villager') continue;
+      if (m.def.id === 'villager' || m.kept) continue;
 
       const dx = m.position.x - playerPos.x;
       const dz = m.position.z - playerPos.z;

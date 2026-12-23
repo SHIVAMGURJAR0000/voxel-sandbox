@@ -112,6 +112,17 @@ async function tryInit() {
         created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
       );
     `);
+    // Block entities and other per-room state: chest contents, bred animals.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS room_state (
+        server_id  TEXT NOT NULL,
+        key        TEXT NOT NULL,
+        value      JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (server_id, key)
+      );
+    `);
+
     available = true;
     console.log('[db] connected to Postgres');
     return true;
@@ -155,6 +166,33 @@ export async function saveAllWorldEdits(editsMap, serverId = 'default') {
     console.warn('[db] saveAllWorldEdits failed:', e.message);
   } finally {
     client.release();
+  }
+}
+
+export async function loadRoomState(serverId) {
+  const { rows } = await pool.query('SELECT key, value FROM room_state WHERE server_id = $1', [serverId]);
+  return rows;
+}
+
+/** entries: [[key, value]]; a null value deletes the key. Returns false if it failed. */
+export async function saveRoomState(entries, serverId) {
+  if (!available) return false;
+  try {
+    for (const [key, value] of entries) {
+      if (value === null) {
+        await pool.query('DELETE FROM room_state WHERE server_id = $1 AND key = $2', [serverId, key]);
+      } else {
+        await pool.query(
+          `INSERT INTO room_state (server_id, key, value, updated_at) VALUES ($1, $2, $3, now())
+           ON CONFLICT (server_id, key) DO UPDATE SET value = $3, updated_at = now()`,
+          [serverId, key, JSON.stringify(value)]
+        );
+      }
+    }
+    return true;
+  } catch (e) {
+    console.warn('[db] saveRoomState failed:', e.message);
+    return false;
   }
 }
 

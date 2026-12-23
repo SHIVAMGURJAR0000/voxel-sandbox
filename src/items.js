@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { getBlock, BLOCK } from './blocks.js';
+import { getBlock, isSolid, isWater, BLOCK } from './blocks.js';
 import { audio } from './audio.js';
 
 export class ItemEntity {
-  constructor(blockId, position, scene) {
+  constructor(blockId, position, scene, count = 1) {
     this.blockId = blockId;
+    this.count = count;
     this.blockDef = getBlock(blockId) || BLOCK.STONE;
     this.scene = scene;
     this.position = position.clone();
@@ -42,9 +43,9 @@ export class ItemEntity {
     }
 
     const currentBlock = world.getBlockAt(Math.floor(this.position.x), Math.floor(this.position.y), Math.floor(this.position.z));
-    const isWater = (currentBlock === BLOCK.WATER.id);
+    const inLiquid = isWater(currentBlock);
 
-    if (isWater) {
+    if (inLiquid) {
       this.inWater = true;
       // Buoyant upward force in water! Items float to top of water surface
       this.velocity.y = Math.min(2.5, this.velocity.y + 16.0 * dt);
@@ -70,7 +71,7 @@ export class ItemEntity {
         const nextPos = this.position.clone().addScaledVector(this.velocity, dt);
 
         const checkBlock = world.getBlockAt(Math.floor(nextPos.x), Math.floor(nextPos.y), Math.floor(nextPos.z));
-        if (checkBlock !== BLOCK.AIR.id && checkBlock !== BLOCK.WATER.id) {
+        if (isSolid(checkBlock)) {
           this.velocity.set(0, 0, 0);
           this.baseY = Math.floor(nextPos.y) + 1.15;
         } else {
@@ -88,12 +89,16 @@ export class ItemEntity {
       this.position.addScaledVector(dir, pullSpeed * dt);
 
       if (distToPlayer < 0.6) {
-        const added = inventory.addItem(this.blockId, 1);
-        if (added) {
+        const left = inventory.addPartial(this.blockId, this.count);
+        if (left < this.count) {
           audio.playPickup();
-          this.collected = true;
-          this.dispose();
-          return true;
+          this.count = left;
+          this.onPickup?.();
+          if (left === 0) {
+            this.collected = true;
+            this.dispose();
+            return true;
+          }
         }
       }
     } else {
@@ -129,18 +134,18 @@ export class ItemManager {
     this.items = [];
   }
 
-  spawnDrop(blockId, position) {
-    if (blockId === BLOCK.AIR.id || blockId === BLOCK.WATER.id || blockId === BLOCK.BEDROCK.id) return;
-
-    if (blockId === BLOCK.LEAVES.id && Math.random() < 0.15) {
-      this.items.push(new ItemEntity(BLOCK.APPLE.id, position, this.scene));
-    }
-
-    this.items.push(new ItemEntity(blockId, position, this.scene));
+  spawnDrop(blockId, position, count = 1) {
+    if (blockId === BLOCK.AIR.id || isWater(blockId) || blockId === BLOCK.BEDROCK.id) return;
+    const item = new ItemEntity(blockId, position, this.scene, count);
+    item.onPickup = () => this.onPickup?.();
+    this.items.push(item);
   }
 
   update(dt, playerPos, inventory) {
     for (let i = this.items.length - 1; i >= 0; i--) {
+      // Out of the loaded world an item waits, instead of falling into nothing.
+      const { x, z } = this.items[i].position;
+      if (this.world.getChunk && !this.world.getChunk(...this.world.worldToChunk(x, z))) continue;
       const dead = this.items[i].update(dt, playerPos, inventory, this.world);
       if (dead) {
         this.items.splice(i, 1);

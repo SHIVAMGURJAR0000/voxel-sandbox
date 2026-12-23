@@ -3,20 +3,22 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { World, CHUNK_SIZE, getAtlasTexture, getTileIndex, getTileCanvas, ARENA_BX, ARENA_BZ, TILE, GrassOverlay } from './world.js';
+import { World, CHUNK_SIZE, getAtlasTexture, getTileIndex, getTileCanvas, ARENA_BX, ARENA_BZ, TILE, GrassOverlay, TAJ_SITE, VILLAGE_TARGETS, VILLAGE_SEED } from './world.js';
 import { Player } from './player.js';
-import { BLOCK, getBlock, getBlockColor, isSolid, VILLAGER_PROFESSIONS } from './blocks.js';
+import { BLOCK, getBlock, getBlockColor, isSolid, selectionBoxes, VILLAGER_PROFESSIONS } from './blocks.js';
 import { DayNight, Clouds } from './sky.js';
 import { MobManager } from './mobs.js';
 import { ParticleSystem } from './particles.js';
 import { audio } from './audio.js';
 import { ItemManager } from './items.js';
+import { clearSight } from './raycast.js';
 import { Inventory, Furnace } from './inventory.js';
 import { storage } from './storage.js';
 import { AIAgent } from './aiAgent.js';
 import { NetClient } from './net.js';
 import { RemotePlayer } from './remotePlayer.js';
 import { perfRecord, PERF_ENABLED } from './perf.js';
+import { Creation } from './creation.js';
 
 const VIEW_DISTANCE = 6;
 // Fog must be fully opaque by the time a chunk is streamed in/out (at
@@ -59,6 +61,7 @@ function deathMessage(cause) {
   if (cause === 'drown') return 'You drowned.';
   if (cause === 'fall') return 'You fell to your death.';
   if (cause === 'void') return 'You fell into the void.';
+  if (cause === 'explosion') return 'You were blown up.';
   return `Slain by ${cause}.`;
 }
 
@@ -187,6 +190,8 @@ class Game {
     this.setupInput();
     this.setupUI();
     this.setupInventoryUI();
+    this.creation = new Creation(this);
+    this.items.onPickup = () => this.updateHotbarUI();
   }
 
   _buildHeldBlock() {
@@ -272,7 +277,7 @@ class Game {
       }
     }
 
-    this.world.buildTajMahal(80, 82);
+    this.world.buildTajMahal(...TAJ_SITE);
     if (loadingText) loadingText.textContent = 'Building Taj Mahal... Done!';
 
     // Arcade arena: built the same way for every client regardless of
@@ -289,10 +294,9 @@ class Game {
     // that could desync between clients).
     if (loadingText) loadingText.textContent = 'Building villages...';
     await new Promise(r => setTimeout(r, 50));
-    const villageTargets = [[300, 150], [-180, 260], [200, -260]];
-    this.villages = villageTargets.map(([tx, tz], i) => {
+    this.villages = VILLAGE_TARGETS.map(([tx, tz], i) => {
       const site = this.world.findVillageSite(tx, tz);
-      const v = this.world.buildVillage(site.x, site.z, 4242 + i);
+      const v = this.world.buildVillage(site.x, site.z, VILLAGE_SEED + i);
       // Same problem/fix as ARENA_CHUNK_MIN_CX above: villages sit far
       // outside the survival spawn's view distance, so without this they'd
       // be unloaded-and-regenerated (losing the whole structure) the moment
@@ -340,7 +344,7 @@ class Game {
       this.player.yaw = savedState.yaw || 0;
       this.player.pitch = savedState.pitch || 0;
       this.player.health = savedState.health || 20;
-      this.player.hunger = savedState.hunger || 20;
+      this.player.hunger = savedState.hunger ?? 20;
       this.gameMode = savedState.gameMode || 'survival';
       this.inventory.deserialize(savedState.inventory);
       this.villagerReputation = savedState.villagerReputation || 0;
@@ -413,6 +417,14 @@ class Game {
         this.inventory.selectedSlot = this.selectedSlot;
         this.updateHotbarUI();
       }
+      if (this.creation.chest && (e.code === 'KeyE' || e.code === 'Escape')) {
+        this.creation.closeChest();
+        return;
+      }
+      if (e.code === 'Escape' && this.inventory.isOpen) {
+        this.toggleInventory();
+        return;
+      }
       if (e.code === 'KeyE') {
         this.toggleInventory();
       }
@@ -479,6 +491,7 @@ class Game {
       const isHidden = (id) => document.getElementById(id)?.classList.contains('hidden') ?? true;
       const startScreenShown = document.getElementById('startScreen')?.style.display !== 'none';
       if (startScreenShown || !isHidden('inventoryModal') || !isHidden('aiModal') ||
+          !isHidden('chestModal') || !isHidden('signModal') || !isHidden('furnaceModal') || !isHidden('villagerModal') ||
           !isHidden('pauseMenu') || !isHidden('deathScreen')) {
         return; // one of our own flows already caused this and owns the UI
       }
@@ -714,7 +727,7 @@ class Game {
         if (this.multiplayer && this._hubSession) document.dispatchEvent(new Event('hub:disconnected'));
       },
       onError: () => {},
-      onMobSpawn: (msg) => this.mobs.netSpawn(msg.id, msg.mobType, msg.x, msg.y, msg.z, msg.yaw),
+      onMobSpawn: (msg) => this.mobs.netSpawn(msg.id, msg.mobType, msg.x, msg.y, msg.z, msg.yaw, msg.baby),
       onMobsUpdate: (msg) => {
         for (const m of msg.mobs || []) this.mobs.netUpdate(m.id, m.x, m.y, m.z, m.yaw);
       },
@@ -747,6 +760,7 @@ class Game {
         this.renderArcadeScoreboard(msg.scoreboard);
       },
       onArcadeScoreboard: (msg) => this.renderArcadeScoreboard(msg.scoreboard),
+      onMessage: (msg) => this.creation.onMessage(msg),
       onGunTracer: (msg) => {
         const origin = new THREE.Vector3(msg.ox, msg.oy, msg.oz);
         const dir = new THREE.Vector3(msg.dx, msg.dy, msg.dz);
@@ -769,7 +783,8 @@ class Game {
     // drop any locally-spawned decorative mobs and seed from its snapshot,
     // then let onMobSpawn/onMobsUpdate/onMobDespawn keep it in sync.
     this.mobs.setNetworked(true);
-    for (const m of welcome.mobs || []) this.mobs.netSpawn(m.id, m.mobType, m.x, m.y, m.z, m.yaw);
+    for (const m of welcome.mobs || []) this.mobs.netSpawn(m.id, m.mobType, m.x, m.y, m.z, m.yaw, m.baby);
+    this.creation.onWelcome(welcome);
     if (typeof welcome.t === 'number') this.dayNight.setTime(welcome.t);
     if (mode === 'arcade') {
       if (welcome.arena) this.arenaInfo = welcome.arena;
@@ -897,6 +912,7 @@ class Game {
     this.inventory.slots[1] = { id: BLOCK.RIFLE.id, count: 1 };
     this.selectedSlot = 0;
     this.inventory.selectedSlot = 0;
+    this.inventory.equippedArmor = null;
     this.updateHotbarUI();
   }
 
@@ -944,6 +960,9 @@ class Game {
       document.exitPointerLock();
       this.renderInventoryModal();
     } else {
+      this.inventory.stowLooseItems();
+      this.updateHotbarUI();
+      this.creation.syncInventory();
       invModal.classList.add('hidden');
       this.renderer.domElement.requestPointerLock();
     }
@@ -1350,6 +1369,7 @@ class Game {
     // Hub rooms: leaving is a clean restart back to the rooms lobby (the
     // refresh token in localStorage signs the player straight back in).
     document.getElementById('leaveRoomBtn')?.addEventListener('click', () => {
+      this.creation.syncInventory();
       this._hubSession = null;
       this.net?.disconnect();
       location.reload();
@@ -1360,12 +1380,18 @@ class Game {
     });
 
     document.getElementById('saveWorldBtn').addEventListener('click', () => {
-      storage.savePlayerState(this.player, this.inventory, this.gameMode, 1337, this.villagerReputation);
+      if (this.multiplayer) {
+        this.creation.syncInventory();
+        alert('Multiplayer worlds are saved by the server.');
+        return;
+      }
+      this.creation.saveSolo();
       alert('World and Player State Saved Successfully!');
     });
 
     document.getElementById('resetWorldBtn').addEventListener('click', () => {
       if (confirm('Are you sure you want to reset all world edits and inventory?')) {
+        this._noAutosave = true;
         storage.resetWorld();
         window.location.reload();
       }
@@ -1390,7 +1416,7 @@ class Game {
     });
 
     document.getElementById('respawnBtn').addEventListener('click', () => {
-      this.player.respawn();
+      this.creation.respawn();
       document.getElementById('deathScreen').classList.add('hidden');
       this.renderer.domElement.requestPointerLock();
     });
@@ -1400,8 +1426,8 @@ class Game {
     // Inventory modal interaction handlers
     const render = () => this.renderInventoryModal();
 
-    document.getElementById('craftResultSlot').addEventListener('click', () => {
-      this.inventory.takeCraftingResult();
+    document.getElementById('craftResultSlot').addEventListener('click', (e) => {
+      if (e.shiftKey) this.creation.craftAll(); else this.inventory.takeCraftingResult();
       render();
       this.updateHotbarUI();
     });
@@ -1440,6 +1466,7 @@ class Game {
   }
 
   _paintHotbarIcon(div, tileName, blockDef = null) {
+    if (blockDef?.icon) tileName = blockDef.icon;
     const atlas = getAtlasTexture();
     if (!atlas || !atlas.image) {
       div.style.background = blockDef ? `#${(blockDef.color||0x888888).toString(16)}` : '#888';
@@ -1452,7 +1479,7 @@ class Game {
     }
     const src = getTileCanvas();
     if (!src) return;
-    const cols = 8, tileSize = TILE;
+    const tileSize = TILE, cols = src.width / TILE;
     const idx = getTileIndex(tileName);
     if (idx == null) return;
     const col = idx % cols;
@@ -1493,11 +1520,8 @@ class Game {
           slot.appendChild(cnt);
         }
       }
-      slot.addEventListener('click', () => {
-        // Swap with held cursor item
-        const temp = grid[i];
-        grid[i] = this.inventory.heldItem;
-        this.inventory.heldItem = temp;
+      this.creation.onSlotClicks(slot, (right) => {
+        this.creation.clickSlot(grid, i, right);
         this.inventory.checkCrafting();
         this.renderInventoryModal();
       });
@@ -1563,6 +1587,7 @@ class Game {
       const slot = this._createSlotElement(item, i);
       invHotbarGridEl.appendChild(slot);
     }
+    this.creation.renderBook();
   }
 
   _createSlotElement(item, index) {
@@ -1582,22 +1607,18 @@ class Game {
         slot.appendChild(cnt);
       }
     }
-    slot.addEventListener('click', (e) => {
+    if (item) slot.title = getBlock(item.id)?.name || '';
+    const click = (right, shift = false) => {
       // Shift-click an armor item to equip it instead of just picking it up
       // onto the cursor - mirrors vanilla Minecraft's shift-click-to-equip.
       const clicked = this.inventory.slots[index];
-      if (e.shiftKey && clicked && getBlock(clicked.id)?.isArmor) {
-        this.inventory.equipArmorFromSlot(index);
-        this.renderInventoryModal();
-        this.updateHotbarUI();
-        return;
-      }
-      const temp = this.inventory.slots[index];
-      this.inventory.slots[index] = this.inventory.heldItem;
-      this.inventory.heldItem = temp;
+      if (shift && clicked && getBlock(clicked.id)?.isArmor) this.inventory.equipArmorFromSlot(index);
+      else this.creation.clickSlot(this.inventory.slots, index, right);
       this.renderInventoryModal();
       this.updateHotbarUI();
-    });
+    };
+    slot.addEventListener('click', (e) => click(false, e.shiftKey));
+    slot.addEventListener('contextmenu', (e) => { e.preventDefault(); click(true); });
     return slot;
   }
 
@@ -1623,6 +1644,7 @@ class Game {
           slot.appendChild(cnt);
         }
       }
+      if (item) slot.title = getBlock(item.id)?.name || '';
       const num = document.createElement('span');
       num.className = 'slot-num';
       num.textContent = i + 1;
@@ -1685,6 +1707,7 @@ class Game {
 
     if (this.player.isDead && !this._deathScreenShown) {
       this._deathScreenShown = true;
+      this.creation.dropOnDeath();
       if (this.arcadeMode) {
         // Fast-paced deathmatch: report the kill, show a brief non-blocking
         // toast (not the click-through death screen), and auto-respawn -
@@ -1791,18 +1814,20 @@ class Game {
 
   breakTime(blockId) {
     if (blockId === BLOCK.BEDROCK.id) return Infinity;
-    if (blockId === BLOCK.WATER.id || blockId === BLOCK.AIR.id) return Infinity;
+    if (isWater(blockId) || blockId === BLOCK.AIR.id) return Infinity;
     if (this.gameMode === 'creative') return 0.05;
 
     let baseTime = 0.6;
     const b = getBlock(blockId);
+    if (b && (b.needsFloor || b.torch || b.crossQuads) && !b.door) return 0.1; // small things pop off
     if (b && b.hardness) baseTime = b.hardness * 0.4;
 
     // Check currently held item tool speed
     const equipped = this.inventory.getSelectedItem();
     if (equipped) {
       const itemDef = getBlock(equipped.id);
-      if (itemDef && itemDef.isTool && itemDef.toolSpeed) {
+      // Axes and shovels only help with their own material.
+      if (itemDef && itemDef.isTool && itemDef.toolSpeed && (!itemDef.mines || b?.material === itemDef.mines)) {
         baseTime /= itemDef.toolSpeed;
       }
     }
@@ -1828,6 +1853,7 @@ class Game {
     // Respawn is clicked, so movement/physics just stop rather than letting
     // a "dead" player keep walking/falling under the death screen.
     if (!this.player.isDead) {
+      this.player.survival = this.gameMode === 'survival';
       this.player.applyInput(this.input, dt);
       this.player.update(dt);
     }
@@ -1847,7 +1873,6 @@ class Game {
     // If workers are unavailable (or ?nomeshworker), the pool meshes on the
     // main thread and the old 1-per-frame budget still applies.
     this.world.processBuildQueue(this.world.meshInWorkers ? 3 : 1);
-    this.world.updatePhysics(dt);
     this.grassOverlay.update(this.player.position, this._totalTime);
     this.dayNight.update(dt, this.player.position);
     this.clouds.update(dt, this.player.position, this.dayNight.sun.intensity);
@@ -1884,6 +1909,7 @@ class Game {
     }
     this.items.update(dt, this.player.position, this.inventory);
     this.furnace.update(dt);
+    this.creation.update(dt);
     if (!document.getElementById('furnaceModal')?.classList.contains('hidden')) {
       this.renderFurnaceModal();
     }
@@ -1905,6 +1931,12 @@ class Game {
   // attack swing) rather than the hold-to-mine flow blocks use - mirrors
   // real combat feel and means you can't "mine through" a target standing
   // between you and a block.
+  // Is some part of a body at `feet` visible from the camera?
+  canReach(feet) {
+    const get = (x, y, z) => this.world.getBlockAt(x, y, z);
+    return [1.5, 0.9, 0.3].some((h) => clearSight(get, this.camera.position, { x: feet.x, y: feet.y + h, z: feet.z }));
+  }
+
   handleMeleeAttack() {
     if (this._mouseDown.button !== 0) return false;
     const dir = this._tmpDir;
@@ -1920,7 +1952,7 @@ class Game {
       let target = null;
       if (mobHit && (!playerHit || mobHit.dist <= playerHit.dist)) target = { kind: 'mob', ...mobHit };
       else if (playerHit) target = { kind: 'player', ...playerHit };
-      if (!target) return false;
+      if (!target || !this.canReach((target.kind === 'mob' ? target.mob : target.rp).position)) return false;
 
       if (this._attackCooldown <= 0) {
         this._attackCooldown = 0.45;
@@ -1935,7 +1967,7 @@ class Game {
     }
 
     const hit = this.mobs.raycastLocal(origin, dir, 3.5);
-    if (!hit) return false;
+    if (!hit || !this.canReach(hit.mob.position)) return false;
     if (this._attackCooldown <= 0) {
       this._attackCooldown = 0.45;
       hit.mob.takeDamage(this._meleeDamage(), this.player.position);
@@ -2105,67 +2137,24 @@ class Game {
     // villager standing in open air wouldn't be hit by that at all, or
     // worse, whatever block is behind them would be targeted instead.
     if (this.handleVillagerInteract()) return;
+    if (this._mouseDown.button === 2 && (this.creation.tryFeed() || this.creation.tryBucket())) { this._mouseDown = null; return; }
     const target = this.player.getTargetBlock();
     if (!target) {
       this.breakOverlay.visible = false;
+      if (this._mouseDown.button === 2) {
+        this._mouseDown = null;
+        const held = this.inventory.getSelectedItem();
+        const def = held ? getBlock(held.id) : null;
+        if (def?.isFood) this.creation.eat(def);
+      }
       return;
     }
 
-    // Right click: place block or interact with Crafting Table / Food
+    // Right click: use the block, or use the held item on it (creation.js)
     if (this._mouseDown.button === 2) {
       this._mouseDown = null;
-      const targetBlockId = target.blockId;
-
-      // Interacting with Crafting Table
-      if (targetBlockId === BLOCK.CRAFTING_TABLE.id) {
-        this.toggleInventory(true);
-        return;
-      }
-
-      // Interacting with a Furnace
-      if (targetBlockId === BLOCK.FURNACE.id) {
-        this.toggleFurnaceModal();
-        return;
-      }
-
-      // Check if held item is food
-      const selected = this.inventory.getSelectedItem();
-      if (selected) {
-        const itemDef = getBlock(selected.id);
-        if (itemDef && itemDef.isFood) {
-          this.player.eatFood(itemDef.foodValue || 4);
-          this.inventory.removeItem(this.selectedSlot, 1);
-          this.updateHotbarUI();
-          return;
-        }
-        // Flint and Steel: ignites the empty face you're looking at (same
-        // position a placed block would occupy) - a reusable tool, not
-        // consumed on use, matching how pickaxes/swords don't wear out here.
-        if (itemDef && itemDef.isFireStarter) {
-          if (target.prevX === target.x && target.prevY === target.y && target.prevZ === target.z) return;
-          this.world.igniteAt(target.prevX, target.prevY, target.prevZ);
-          this.persistBlockEdit(target.prevX, target.prevY, target.prevZ, BLOCK.FIRE.id);
-          audio.playBlockPlace('Fire');
-          this.markAroundDirty(target.prevX, target.prevZ);
-          return;
-        }
-      }
-
-      const placeId = this.inventory.getSelectedBlockId();
-      if (placeId === BLOCK.AIR.id) return;
-      if (target.prevX === target.x && target.prevY === target.y && target.prevZ === target.z) return;
-
-      this.world.setBlockAt(target.prevX, target.prevY, target.prevZ, placeId);
-      this.persistBlockEdit(target.prevX, target.prevY, target.prevZ, placeId);
-      this.world.notifyBlockChanged(target.prevX, target.prevY, target.prevZ);
-      audio.playBlockPlace(getBlock(placeId)?.name || 'Stone');
-
-      if (this.gameMode !== 'creative') {
-        this.inventory.removeItem(this.selectedSlot, 1);
-        this.updateHotbarUI();
-      }
-
-      this.markAroundDirty(target.prevX, target.prevZ);
+      this.creation.use(target);
+      // Eating needs no target, using one does; either way progress resets.
       this.breakProgress = 0;
       this.breakingBlock = null;
       this.breakOverlay.visible = false;
@@ -2208,23 +2197,14 @@ class Game {
         this.breakingBlock.z + 0.5
       );
 
-      this.world.setBlockAt(this.breakingBlock.x, this.breakingBlock.y, this.breakingBlock.z, BLOCK.AIR.id);
-      this.persistBlockEdit(this.breakingBlock.x, this.breakingBlock.y, this.breakingBlock.z, BLOCK.AIR.id);
-
-      audio.playBlockBreak(getBlock(id)?.name || 'Stone');
-      this.particles.burst(pos, getBlockColor(id, 'top'), 14);
-
-      // Fire has no drop - punching it out just extinguishes it, like
-      // patting out a real flame, not "mining" it for an item. The stale
-      // _activeFires entry cleans itself up on the next fire tick (see
-      // _processFire's "block is no longer FIRE" check) - no need to
-      // reach into World's tracking map from here.
-      if (this.gameMode !== 'creative' && id !== BLOCK.FIRE.id) {
-        this.items.spawnDrop(id, pos);
-      }
-
-      this.markAroundDirty(this.breakingBlock.x, this.breakingBlock.z);
-      this.world.notifyBlockChanged(this.breakingBlock.x, this.breakingBlock.y, this.breakingBlock.z);
+      const { x, y, z } = this.breakingBlock;
+      this.world.setBlockAt(x, y, z, BLOCK.AIR.id);
+      this.persistBlockEdit(x, y, z, BLOCK.AIR.id);
+      this.creation.brokenEffects(id, pos);
+      // Fire has no drop - punching it out just extinguishes it.
+      this.creation.dropBlock(id, pos);
+      this.markAroundDirty(x, z);
+      this.creation.afterOwnEdit(x, y, z, id);
       this.breakingBlock = null;
       this.breakProgress = 0;
       this.breakOverlay.visible = false;
@@ -2238,7 +2218,16 @@ class Game {
       return;
     }
     this.outline.visible = true;
-    this.outline.position.set(target.x + 0.5, target.y + 0.5, target.z + 0.5);
+    // Fit the outline to the block's shape (a slab or torch is not a full cube).
+    const min = [1, 1, 1], max = [0, 0, 0];
+    for (const box of selectionBoxes(target.blockId)) {
+      for (let i = 0; i < 3; i++) {
+        min[i] = Math.min(min[i], box[i]);
+        max[i] = Math.max(max[i], box[i + 3]);
+      }
+    }
+    this.outline.scale.set(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+    this.outline.position.set(target.x + (min[0] + max[0]) / 2, target.y + (min[1] + max[1]) / 2, target.z + (min[2] + max[2]) / 2);
   }
 
   updateHeldBlockPose() {

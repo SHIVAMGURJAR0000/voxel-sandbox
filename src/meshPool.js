@@ -87,8 +87,8 @@ export class MeshPool {
     return this.sync ? true : this.inFlight < this.workers.length * PER_WORKER_IN_FLIGHT;
   }
 
-  submit({ chunk, seq, cx, cz, volume, tint }) {
-    const job = { chunk, seq, cx, cz, volume, tint, submittedAt: performance.now() };
+  submit({ chunk, seq, cx, cz, volume, tint, neighbours = null }) {
+    const job = { chunk, seq, cx, cz, volume, tint, neighbours, submittedAt: performance.now() };
     if (this.sync) {
       this._runSync(job);
       return;
@@ -101,12 +101,14 @@ export class MeshPool {
     this.inFlight++;
     this.jobs.set(id, job);
     // volume is transferred (we never touch it again); tint is a small copy.
-    best.worker.postMessage({ type: 'mesh', id, cx, cz, volume, tint }, [volume.buffer]);
+    const transfer = [volume.buffer];
+    for (const n of neighbours || []) if (n) transfer.push(n.buffer);
+    best.worker.postMessage({ type: 'mesh', id, cx, cz, volume, tint, neighbours }, transfer);
   }
 
   _runSync(job) {
     const t0 = performance.now();
-    const result = this.syncMesher.mesh(job.volume, job.tint, job.cx, job.cz);
+    const result = this.syncMesher.mesh(job.volume, job.tint, job.cx, job.cz, job.neighbours);
     this.results.push({ chunk: job.chunk, seq: job.seq, ms: performance.now() - t0, result, submittedAt: job.submittedAt });
   }
 

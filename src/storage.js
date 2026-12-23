@@ -2,6 +2,8 @@
 
 const STORAGE_KEY_WORLD = 'voxel_minecraft_world_edits';
 const STORAGE_KEY_PLAYER = 'voxel_minecraft_player_state';
+const STORAGE_KEY_CHESTS = 'voxel_minecraft_chests';
+const STORAGE_KEY_SIGNS = 'voxel_minecraft_signs';
 
 export class StorageManager {
   constructor() {
@@ -39,7 +41,51 @@ export class StorageManager {
     }
   }
 
-  saveBlockEdit(wx, wy, wz, blockId) {
+  // Solo-play chest contents, keyed "x,y,z".
+  _chests() {
+    if (!this.chests) {
+      try { this.chests = JSON.parse(localStorage.getItem(STORAGE_KEY_CHESTS)) || {}; } catch { this.chests = {}; }
+    }
+    return this.chests;
+  }
+
+  _saveChests() {
+    try { localStorage.setItem(STORAGE_KEY_CHESTS, JSON.stringify(this.chests)); }
+    catch (e) { console.warn('Failed to persist chests:', e); }
+  }
+
+  getChest(x, y, z, size) {
+    const saved = this._chests()[`${x},${y},${z}`];
+    return Array.from({ length: size }, (_, i) => saved?.[i] || null);
+  }
+
+  setChest(x, y, z, slots) {
+    this._chests()[`${x},${y},${z}`] = slots;
+    this._saveChests();
+  }
+
+  /** Removes a chest and returns what was in it (or undefined). */
+  removeChest(x, y, z) {
+    const key = `${x},${y},${z}`;
+    const slots = this._chests()[key];
+    if (slots) { delete this.chests[key]; this._saveChests(); }
+    return slots;
+  }
+
+  // Solo-play sign texts, { "x,y,z": [lines] }.
+  getSigns() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY_SIGNS)) || {}; } catch { return {}; }
+  }
+
+  setSign(key, lines) {
+    const signs = this.getSigns();
+    if (lines?.length) signs[key] = lines; else delete signs[key];
+    try { localStorage.setItem(STORAGE_KEY_SIGNS, JSON.stringify(signs)); }
+    catch (e) { console.warn('Failed to persist signs:', e); }
+  }
+
+  // `persist: false` lets a caller making many edits write them out once.
+  saveBlockEdit(wx, wy, wz, blockId, persist = true) {
     const cx = Math.floor(wx / 16);
     const cz = Math.floor(wz / 16);
     const lx = ((wx % 16) + 16) % 16;
@@ -53,7 +99,7 @@ export class StorageManager {
     }
     this.modifiedBlocks.get(chunkKey).set(blockKey, blockId);
 
-    this.persistWorldEdits();
+    if (persist) this.persistWorldEdits();
   }
 
   persistWorldEdits() {
@@ -103,6 +149,9 @@ export class StorageManager {
     try {
       localStorage.removeItem(STORAGE_KEY_WORLD);
       localStorage.removeItem(STORAGE_KEY_PLAYER);
+      localStorage.removeItem(STORAGE_KEY_CHESTS);
+      localStorage.removeItem(STORAGE_KEY_SIGNS);
+      this.chests = {};
       this.modifiedBlocks.clear();
     } catch (e) {
       console.warn('Failed to reset world:', e);

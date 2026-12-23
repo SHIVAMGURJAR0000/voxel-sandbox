@@ -8,12 +8,20 @@
 // only, never meshing/rendering) so height/collision checks agree with what
 // clients generate from the same seed.
 import { World, CHUNK_SIZE, CHUNK_HEIGHT, WORLD_SEED, ARENA_BX, ARENA_BZ } from '../src/world.js';
-import { BLOCK, getBlock, isSolid, MOB_TYPES } from '../src/blocks.js';
+import { BLOCK, getBlock, isSolid, isWater, blocksMob, MOB_TYPES } from '../src/blocks.js';
+import { cleanSignLines } from '../src/signText.js';
+import { Sim } from '../src/sim.js';
+import { sanitizeInventory, sanitizeStack, swapStack } from '../src/inventory.js';
+import { canFeed, feed, stepBreeding, GROW_SECONDS, MAX_KEPT_ANIMALS } from '../src/animals.js';
 import { Persistence } from './persistence.js';
 import { loadArcadeStats, saveArcadeStat, loadPlayerProfile, savePlayerProfile } from './db.js';
 import { LIMITS, TokenBucket, num } from './guard.js';
 
 const REACH = 8; // generous reach-distance sanity check, not full anti-cheat
+const MAX_CHESTS = 2000;
+const CHEST_SLOTS = 27;
+const MAX_SIGNS = 2000;
+const SLEEP_WINDOW_MS = 30_000; // everyone must go to bed within this long
 
 // ---- Arcade (gun-fight arena) ----
 const GUN_RATE_LIMIT_MS = 90; // floor under even the fastest weapon's fireRate - blocks obvious spam, not a full anti-cheat
@@ -40,6 +48,7 @@ const DAY_LENGTH_S = 8 * 60;
 
 function isPlaceableBlockId(id) {
   if (id === BLOCK.AIR.id) return true;
+  if (isWater(id) && id !== BLOCK.WATER.id) return false; // flowing water comes from the world rules
   const def = getBlock(id);
   return !!def && !def.item;
 }
@@ -68,6 +77,20 @@ export class GameRoom {
     });
     this.world = new World(null, { headless: true });
     this.arena = null;
+    this.chests = new Map(); // "x,y,z" -> 27 slots
+    this.signs = new Map();  // "x,y,z" -> lines of text
+    // Last known inventory per player key: a quick rejoin must not read the
+    // database before the save made on disconnect has landed.
+    this.inventories = new Map();
+    // Doors, redstone, crops, TNT and falling-off-support, run here for everyone.
+    this.sim = new Sim({
+      getBlock: (x, y, z) => this.blockAt(x, y, z),
+      setBlock: (x, y, z, id) => {
+        if (!this.persistence.recordEdit(x, y, z, id, CHUNK_SIZE)) return false;
+        this.world.setBlockAt(x, y, z, id);
+        return true;
+      },
+    });
 
     this.nextPlayerId = 1;
     this.players = new Map(); // ws -> { id, username, key, userId?, skin?, mode, x, y, z, yaw, pitch }
@@ -89,6 +112,10 @@ export class GameRoom {
   async init() {
     await this.persistence.init(); // picks Postgres or the JSON file fallback - see persistence.js
 
+    // Landmarks first: players' edits to them are replayed on top.
+    this.world.buildLandmarks();
+    this.arena = this.world.buildArcadeArena(ARENA_BX, ARENA_BZ);
+
     // Replay persisted edits into the in-memory World so height/collision
     // queries reflect the shared world's current state, not fresh terrain.
     for (const [cKey, edits] of this.persistence.edits.entries()) {
@@ -100,6 +127,29 @@ export class GameRoom {
       }
     }
 
+    // Crops, plates and timers in the saved world carry on where they were.
+    for (const [cKey, edits] of this.persistence.edits.entries()) {
+      const [cx, cz] = cKey.split(',').map(Number);
+      for (const [bKey, blockId] of edits.entries()) {
+        const [lx, y, lz] = bKey.split(',').map(Number);
+        this.sim.track(cx * CHUNK_SIZE + lx, y, cz * CHUNK_SIZE + lz, blockId);
+      }
+    }
+    for (const [key, value] of this.persistence.state.entries()) {
+      if (key.startsWith('chest:') && Array.isArray(value)) {
+        this.chests.set(key.slice(6), Array.from({ length: CHEST_SLOTS }, (_, i) => sanitizeStack(value[i])));
+      }
+    }
+    for (const [key, value] of this.persistence.state.entries()) {
+      if (key.startsWith('sign:')) this.signs.set(key.slice(5), cleanSignLines(value));
+    }
+    for (const a of this.persistence.state.get('animals') || []) {
+      if (MOB_TYPES[a.type] && this.mobs.size < MAX_KEPT_ANIMALS) {
+        this.addMob(a.type, a.x, a.y, a.z, { kept: true, baby: !!a.baby, growLeft: a.growLeft });
+      }
+    }
+    this.savedAnimals = JSON.stringify(this.keptAnimals());
+
     // Preload the persisted arcade leaderboard (no-op, empty result if Postgres isn't running).
     if (this.persistent) {
       for (const row of await loadArcadeStats(this.persistenceId)) {
@@ -110,10 +160,6 @@ export class GameRoom {
       }
     }
 
-    // Built once, headlessly - same deterministic call every client also makes
-    // (see main.js's start()) so the server's copy of the arena (used for
-    // gunHit's line-of-sight/reach checks) matches exactly what players see.
-    this.arena = this.world.buildArcadeArena(ARENA_BX, ARENA_BZ);
     return this;
   }
 
@@ -179,6 +225,14 @@ export class GameRoom {
     me.chatBucket = new TokenBucket(LIMITS.chatRate, LIMITS.chatBurst);
     me.blockBucket = new TokenBucket(LIMITS.blockRate, LIMITS.blockBurst);
     if (userId) { me.userId = userId; me.skin = skin; }
+    // The same account connecting again takes over the live inventory, so the
+    // older connection cannot later save over what happens in this one.
+    for (const other of this.players.values()) {
+      if (other.key === key && other.mode !== 'arcade' && mode !== 'arcade') {
+        me.inventory = other.inventory;
+        other.superseded = true;
+      }
+    }
     this.players.set(ws, me);
     this.wsByPlayerId.set(me.id, ws);
 
@@ -191,7 +245,9 @@ export class GameRoom {
       // Postgres if we have one, instead of always starting fresh at
       // world.findSpawn() - a real dedicated server remembers where you logged off.
       const profile = await loadPlayerProfile(me.key, this.persistenceId);
+      me.inventory ||= this.inventories.get(me.key) || null;
       if (profile) {
+        me.inventory ||= sanitizeInventory(profile.inventory);
         me.x = profile.x; me.y = profile.y; me.z = profile.z;
         me.yaw = profile.yaw; me.pitch = profile.pitch;
         spawnPos = { x: profile.x, y: profile.y, z: profile.z, yaw: profile.yaw, pitch: profile.pitch };
@@ -205,8 +261,14 @@ export class GameRoom {
       chunkSize: CHUNK_SIZE,
       chunkHeight: CHUNK_HEIGHT,
       edits: this.persistence.serialize(),
-      players: [...this.players.values()].filter((p) => p.id !== me.id),
-      mobs: [...this.mobs.values()].map((m) => ({ id: m.id, mobType: m.type, x: m.x, y: m.y, z: m.z, yaw: m.yaw })),
+      // Only what others may see: not account ids, inventories or rate limiters.
+      players: [...this.players.values()].filter((p) => p.id !== me.id)
+        .map((p) => ({ id: p.id, username: p.username, skin: p.skin || null, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch })),
+      mobs: [...this.mobs.values()].map((m) => ({ id: m.id, mobType: m.type, x: m.x, y: m.y, z: m.z, yaw: m.yaw, baby: m.baby })),
+      // Survival rooms that are saved also remember what each player carries.
+      saveInventory: this.persistent && mode !== 'arcade',
+      inventory: me.inventory || null,
+      signs: [...this.signs],
       t: this.worldTime,
       arena: { bx: ARENA_BX, bz: ARENA_BZ, ...this.arena },
       arcadeScoreboard: this.buildArcadeScoreboard(),
@@ -219,12 +281,10 @@ export class GameRoom {
   }
 
   leave(ws, me) {
-    if (this.persistent && me.mode !== 'arcade') {
-      // Save immediately on disconnect rather than waiting for the next
-      // periodic tick, so "log off, come back later" reliably restores
-      // where you left off even if the server also happens to restart in between.
-      savePlayerProfile(me.key, { x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: me.pitch, health: 20, hunger: 20, inventory: [] }, this.persistenceId);
-    }
+    // Save immediately on disconnect rather than waiting for the next
+    // periodic tick, so "log off, come back later" reliably restores
+    // where you left off even if the server also happens to restart in between.
+    this.saveProfile(me);
     this.players.delete(ws);
     this.wsByPlayerId.delete(me.id);
     if (me.mode === 'arcade' && this.arcadeStats.delete(me.id)) {
@@ -238,20 +298,191 @@ export class GameRoom {
   // Writes every connected survival player's last known position (kept up to
   // date on every playerState message) so a reconnect or server restart can
   // restore it. No-op per player if Postgres isn't running.
-  savePlayerProfiles() {
-    if (!this.persistent) return;
-    for (const p of this.players.values()) {
-      if (p.mode === 'arcade') continue;
-      savePlayerProfile(p.key, {
-        x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch,
-        health: 20, hunger: 20, inventory: [], // not yet tracked server-side - see db.js's comment
-      }, this.persistenceId);
+  saveProfile(p) {
+    if (!this.persistent || p.mode === 'arcade' || p.superseded) return Promise.resolve();
+    if (p.inventory) {
+      this.inventories.delete(p.key); // re-inserted as the newest
+      this.inventories.set(p.key, p.inventory);
+      if (this.inventories.size > 500) this.inventories.delete(this.inventories.keys().next().value);
     }
+    return savePlayerProfile(p.key, {
+      x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch,
+      health: 20, hunger: 20, inventory: p.inventory || [],
+    }, this.persistenceId);
   }
 
   async persistAll() {
+    const animals = this.keptAnimals();
+    const text = JSON.stringify(animals);
+    if (text !== this.savedAnimals) {
+      this.savedAnimals = text;
+      this.persistence.setState('animals', animals);
+    }
     await this.persistence.saveIfDirty();
-    this.savePlayerProfiles();
+    await Promise.all([...this.players.values()].map((p) => this.saveProfile(p)));
+  }
+
+  // ---- blocks and chests ----
+  // world.getBlockAt() answers "air" for terrain nobody has generated yet.
+  blockAt(x, y, z) {
+    this.ensureChunksFor(x, x, z, z);
+    return this.world.getBlockAt(x, y, z);
+  }
+
+  nearestPlayer(x, z) {
+    let best = null, bestDist = Infinity;
+    for (const [ws, p] of this.players) {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (p.mode !== 'arcade' && d < bestDist) { best = ws; bestDist = d; }
+    }
+    return best;
+  }
+
+  /** Sends out whatever the world rules changed. `ws` is who caused it, if anyone. */
+  flushSim(ws = null) {
+    const { changes, drops, explosions } = this.sim.flush();
+    for (const [x, y, z, id, old] of changes) {
+      if (old === BLOCK.CHEST.id && id !== BLOCK.CHEST.id) this.spillChest(x, y, z, ws);
+      this.forgetSign(x, y, z, old);
+    }
+    if (changes.length) this.broadcast({ type: 'blocks', changes: changes.map((c) => c.slice(0, 4)) });
+    for (const d of drops) {
+      const to = ws || this.nearestPlayer(d.x, d.z);
+      if (to) this.send(to, { type: 'drops', ...d });
+    }
+    for (const [x, y, z] of explosions) {
+      this.broadcast({ type: 'explosion', x, y, z });
+      for (const [id, m] of this.mobs) {
+        const dist = Math.hypot(m.x - x - 0.5, m.y - y, m.z - z - 0.5);
+        if (dist >= 5) continue;
+        m.health -= 14 - dist * 2.5;
+        if (m.health <= 0) this.killMob(id, m); else this.broadcast({ type: 'mobHurt', id });
+      }
+    }
+  }
+
+  setChest(key, slots) {
+    if (slots) this.chests.set(key, slots); else this.chests.delete(key);
+    this.persistence.setState(`chest:${key}`, slots);
+  }
+
+  // A chest that is gone drops its contents to whoever broke it (or is closest).
+  spillChest(x, y, z, ws) {
+    const key = `${x},${y},${z}`;
+    const slots = this.chests.get(key);
+    for (const [client, p] of this.players) {
+      if (p.chest === key) { p.chest = null; this.send(client, { type: 'chestClosed', x, y, z }); }
+    }
+    if (!slots) return;
+    this.setChest(key, null);
+    const items = slots.filter(Boolean);
+    const to = ws || this.nearestPlayer(x, z);
+    if (items.length && to) this.send(to, { type: 'drops', x, y, z, items });
+  }
+
+  // Block coordinates from a client, or null when they are junk or out of reach.
+  reachable(me, msg) {
+    const x = Math.round(msg.x), y = Math.round(msg.y), z = Math.round(msg.z);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || y < 0 || y >= CHUNK_HEIGHT) return null;
+    if (Math.hypot(x + 0.5 - me.x, y + 0.5 - me.y, z + 0.5 - me.z) > REACH) return null;
+    return [x, y, z];
+  }
+
+  handleChestSwap(ws, me, msg) {
+    const item = msg.item === null ? null : sanitizeStack(msg.item);
+    if (msg.item !== null && !item) return;
+    const pos = this.reachable(me, msg);
+    const slot = msg.slot;
+    const key = pos && pos.join(',');
+    const ok = pos && Number.isInteger(slot) && slot >= 0 && slot < CHEST_SLOTS && this.blockAt(...pos) === BLOCK.CHEST.id
+      && (this.chests.has(key) || this.chests.size < MAX_CHESTS);
+    if (!ok) { this.send(ws, { type: 'chestSwapped', held: item, slots: null }); return; } // hand it straight back
+    const slots = this.chests.get(key) || new Array(CHEST_SLOTS).fill(null);
+    const result = swapStack(slots[slot], item);
+    slots[slot] = result.slot;
+    this.setChest(key, slots);
+    const [x, y, z] = pos;
+    this.send(ws, { type: 'chestSwapped', x, y, z, held: result.held, slots });
+    for (const [client, p] of this.players) {
+      if (client !== ws && p.chest === key) this.send(client, { type: 'chestData', x, y, z, slots });
+    }
+  }
+
+  // ---- signs and beds ----
+  setSign(key, lines) {
+    if (lines) this.signs.set(key, lines); else this.signs.delete(key);
+    this.persistence.setState(`sign:${key}`, lines);
+  }
+
+  forgetSign(x, y, z, before) {
+    const key = `${x},${y},${z}`;
+    if (getBlock(before)?.sign && this.signs.has(key) && !getBlock(this.blockAt(x, y, z))?.sign) this.setSign(key, null);
+  }
+
+  handleSignText(me, msg) {
+    const pos = this.reachable(me, msg);
+    if (!pos || !getBlock(this.blockAt(...pos))?.sign) return;
+    const [x, y, z] = pos;
+    const key = pos.join(',');
+    const lines = cleanSignLines(msg.lines);
+    if (lines.length && !this.signs.has(key) && this.signs.size >= MAX_SIGNS) return;
+    this.setSign(key, lines.length ? lines : null);
+    this.broadcast({ type: 'sign', x, y, z, lines });
+  }
+
+  // The night is skipped once every survival player has gone to bed.
+  handleSleep(ws, me, msg) {
+    const pos = this.reachable(me, msg);
+    if (!pos || !getBlock(this.blockAt(...pos))?.bed) return;
+    const tell = (text, to = null) => {
+      const message = { type: 'chat', id: 0, username: 'World', text };
+      if (to) this.send(to, message); else this.broadcast(message);
+    };
+    if (this.worldTime <= 0.78 && this.worldTime >= 0.2) { tell('You can only sleep at night.', ws); return; }
+    if ([...this.mobs.values()].some((m) => m.hostile && Math.hypot(m.x - pos[0], m.y - pos[1], m.z - pos[2]) < 8)) {
+      tell('You may not rest now: there are monsters nearby.', ws);
+      return;
+    }
+    const now = Date.now();
+    me.sleptAt = now;
+    const players = [...this.players.values()].filter((p) => p.mode !== 'arcade');
+    const asleep = players.filter((p) => now - p.sleptAt < SLEEP_WINDOW_MS).length;
+    if (asleep < players.length) { tell(`${me.username} is in bed (${asleep}/${players.length}). Everyone must sleep to skip the night.`); return; }
+    for (const p of players) p.sleptAt = 0;
+    this.worldTime = 0.25;
+    this.broadcast({ type: 'timeSync', t: this.worldTime });
+    tell('Good morning!');
+  }
+
+  // ---- animals ----
+  addMob(type, x, y, z, extra = {}) {
+    const def = MOB_TYPES[type];
+    const id = this.nextMobId++;
+    const m = {
+      id, type, x, y, z, vy: 0, wdx: 0, wdz: 0, wanderTimer: 0, yaw: 0, onGround: false,
+      health: def.maxHealth || 10, maxHealth: def.maxHealth || 10,
+      hostile: !!def.hostile, attackCooldownT: 0, ...extra,
+    };
+    if (m.baby && !(m.growLeft > 0)) m.growLeft = GROW_SECONDS;
+    this.ensureChunksFor(m.x, m.x, m.z, m.z);
+    pickWander(m);
+    this.mobs.set(id, m);
+    this.broadcast({ type: 'mobSpawn', id, mobType: type, x: m.x, y: m.y, z: m.z, yaw: m.yaw, baby: m.baby });
+    return m;
+  }
+
+  keptAnimals() {
+    const r = (v) => Math.round(v * 10) / 10;
+    return [...this.mobs.values()].filter((m) => m.kept).map((m) => ({
+      type: m.type, x: r(m.x), y: r(m.y), z: r(m.z), ...(m.baby ? { baby: true, growLeft: Math.ceil(m.growLeft) } : {}),
+    }));
+  }
+
+  breed(dtSec) {
+    stepBreeding([...this.mobs.values()], dtSec, (type, a, b) => {
+      if ([...this.mobs.values()].filter((m) => m.kept).length >= MAX_KEPT_ANIMALS) return;
+      this.addMob(type, (a.x + b.x) / 2, Math.max(a.y, b.y), (a.z + b.z) / 2, { kept: true, baby: true });
+    }, (m) => this.broadcast({ type: 'mobGrow', id: m.id }));
   }
 
   // ---- mobs ----
@@ -293,6 +524,11 @@ export class GameRoom {
     return true;
   }
 
+  // Is any part of `target` (feet position) visible from the attacker's eyes?
+  canHit(me, target) {
+    return [1.5, 0.9, 0.3].some((h) => this.hasLineOfSight(me.x, me.y + 1.6, me.z, target.x, target.y + h, target.z));
+  }
+
   buildArcadeScoreboard() {
     const rows = [];
     for (const [id, stats] of this.arcadeStats) {
@@ -313,7 +549,7 @@ export class GameRoom {
     for (let bx = minX; bx <= maxX; bx++) {
       for (let by = minY; by <= maxY; by++) {
         for (let bz = minZ; bz <= maxZ; bz++) {
-          if (isSolid(this.world.getBlockAt(bx, by, bz))) return true;
+          if (blocksMob(this.world.getBlockAt(bx, by, bz), this.world.getBlockAt(bx, by - 1, bz))) return true;
         }
       }
     }
@@ -330,25 +566,15 @@ export class GameRoom {
   }
 
   spawnMobNear(px, pz) {
-    if (this.mobs.size >= MOB_TARGET_COUNT) return;
+    if ([...this.mobs.values()].filter((m) => !m.kept).length >= MOB_TARGET_COUNT) return;
     const type = this.pickSpawnType();
-    const def = MOB_TYPES[type];
     const angle = Math.random() * Math.PI * 2;
     const dist = 5 + Math.random() * 18;
     const wx = px + Math.cos(angle) * dist;
     const wz = pz + Math.sin(angle) * dist;
     const groundY = this.world.getHeightAt(wx, wz);
     if (groundY <= 14 || groundY >= 45) return;
-    const id = this.nextMobId++;
-    const m = {
-      id, type, x: wx + 0.5, y: groundY + 1.0, z: wz + 0.5, vy: 0, wdx: 0, wdz: 0, wanderTimer: 0, yaw: 0, onGround: false,
-      health: def.maxHealth || 10, maxHealth: def.maxHealth || 10,
-      hostile: !!def.hostile, attackCooldownT: 0,
-    };
-    this.ensureChunksFor(m.x, m.x, m.z, m.z);
-    pickWander(m);
-    this.mobs.set(id, m);
-    this.broadcast({ type: 'mobSpawn', id, mobType: type, x: m.x, y: m.y, z: m.z, yaw: m.yaw });
+    this.addMob(type, wx + 0.5, groundY + 1.0, wz + 0.5);
   }
 
   // A hostile mob that kills its target (or whose target disconnects mid-
@@ -387,7 +613,8 @@ export class GameRoom {
 
         m.attackCooldownT = Math.max(0, m.attackCooldownT - dtSec);
         const dist3 = Math.hypot(m.x - chasing.x, m.y + 0.9 - (chasing.y + 1.6), m.z - chasing.z);
-        if (dist3 < (def.attackRange || 1.3) && m.attackCooldownT <= 0) {
+        if (dist3 < (def.attackRange || 1.3) && m.attackCooldownT <= 0
+          && this.hasLineOfSight(m.x, m.y + 0.9, m.z, chasing.x, chasing.y + 0.9, chasing.z)) {
           m.attackCooldownT = 1.0;
           const targetWs = this.wsByPlayerId.get(chasing.id);
           if (targetWs) this.send(targetWs, { type: 'mobAttackPlayer', mobId: m.id, mobName: def.name, damage: def.attackDamage || 2, knockX: dx * 4, knockZ: dz * 4 });
@@ -395,13 +622,21 @@ export class GameRoom {
       } else {
         m.wanderTimer -= dtSec;
         if (m.wanderTimer <= 0) pickWander(m);
-        const inWater = world.getBlockAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)) === BLOCK.WATER.id;
+        const inWater = isWater(world.getBlockAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)));
         const speed = inWater ? 0.9 : 1.4;
         vx = m.wdx * speed; vz = m.wdz * speed;
         if (Math.abs(vx) + Math.abs(vz) > 0.05) m.yaw = Math.atan2(vx, vz);
       }
 
-      const inWater = world.getBlockAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)) === BLOCK.WATER.id;
+      const feetId = world.getBlockAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z));
+      const inWater = isWater(feetId);
+      m.burnTimer = feetId === BLOCK.FIRE.id ? (m.burnTimer || 0) + dtSec : 0;
+      if (m.burnTimer >= 0.5) {
+        m.burnTimer = 0;
+        m.health -= 1;
+        if (m.health <= 0) { this.killMob(m.id, m); continue; }
+        this.broadcast({ type: 'mobHurt', id: m.id });
+      }
       m.vy = inWater ? Math.min(3.0, m.vy + 20 * dtSec) : m.vy + MOB_GRAVITY * dtSec;
 
       // Auto-step over a single low block instead of getting stuck against it
@@ -442,12 +677,12 @@ export class GameRoom {
           const d = Math.hypot(m.x - p.x, m.z - p.z);
           if (d < minDist) minDist = d;
         }
-        if (minDist > MOB_DESPAWN_DIST) {
+        if (minDist > MOB_DESPAWN_DIST && !m.kept) {
           this.mobs.delete(id);
           this.broadcast({ type: 'mobDespawn', id });
         }
       }
-      if (this.mobs.size < MOB_TARGET_COUNT && Math.random() < 0.3) {
+      if (Math.random() < 0.3) {
         const p = playerList[Math.floor(Math.random() * playerList.length)];
         this.spawnMobNear(p.x, p.z);
       }
@@ -457,7 +692,7 @@ export class GameRoom {
   killMob(id, m) {
     this.mobs.delete(id);
     const def = MOB_TYPES[m.type];
-    if (def && def.loot) {
+    if (def && def.loot && !m.baby) {
       for (const entry of def.loot) {
         const count = entry.min + Math.floor(Math.random() * (entry.max - entry.min + 1));
         for (let i = 0; i < count; i++) {
@@ -476,6 +711,10 @@ export class GameRoom {
     if (this.players.size === 0) return;
 
     this.tickMobs(dtSec);
+    this.breed(dtSec);
+    const feet = [...this.players.values()].filter((p) => p.mode !== 'arcade');
+    this.sim.tick(dtSec, [...feet, ...this.mobs.values()]);
+    this.flushSim();
     if (this.tickCounter % MOB_BROADCAST_EVERY === 0 && this.mobs.size > 0) {
       this.broadcast({
         type: 'mobsUpdate',
@@ -525,9 +764,55 @@ export class GameRoom {
       const dist = Math.hypot(wx + 0.5 - me.x, wy + 0.5 - me.y, wz + 0.5 - me.z);
       if (dist > REACH) return; // sanity check against obviously-wrong coords, not full anti-cheat
 
+      const before = this.blockAt(wx, wy, wz);
       if (!this.persistence.recordEdit(wx, wy, wz, blockId, CHUNK_SIZE)) return; // the room's edit log is full
       world.setBlockAt(wx, wy, wz, blockId);
       this.broadcast({ type: 'blockChange', x: wx, y: wy, z: wz, blockId, by: me.id }); // echoed to sender too - it reconciles
+      if (before !== blockId) {
+        if (before === BLOCK.CHEST.id) this.spillChest(wx, wy, wz, ws);
+        this.forgetSign(wx, wy, wz, before);
+        this.sim.afterChange(wx, wy, wz, before);
+        this.flushSim(ws);
+      }
+      return;
+    }
+
+    if (msg.type === 'interact' || msg.type === 'ignite') {
+      if (!me.blockBucket.take()) return;
+      const pos = this.reachable(me, msg);
+      if (!pos) return;
+      this.blockAt(...pos);
+      if (msg.type === 'interact') this.sim.interact(...pos); else this.sim.ignite(...pos);
+      this.flushSim(ws);
+      return;
+    }
+
+    if (msg.type === 'inventory') {
+      if (me.mode !== 'arcade') me.inventory = sanitizeInventory(msg.inventory) || me.inventory;
+      return;
+    }
+
+    if (msg.type === 'signText') { if (me.chatBucket.take()) this.handleSignText(me, msg); return; }
+    if (msg.type === 'sleep') { if (me.chatBucket.take()) this.handleSleep(ws, me, msg); return; }
+
+    if (msg.type === 'chestOpen') {
+      const pos = this.reachable(me, msg);
+      if (!pos || this.blockAt(...pos) !== BLOCK.CHEST.id) return;
+      me.chest = pos.join(',');
+      const [x, y, z] = pos;
+      this.send(ws, { type: 'chestData', x, y, z, slots: this.chests.get(me.chest) || new Array(CHEST_SLOTS).fill(null) });
+      return;
+    }
+    if (msg.type === 'chestClose') { me.chest = null; return; }
+    if (msg.type === 'chestSwap') { this.handleChestSwap(ws, me, msg); return; }
+
+    if (msg.type === 'feedMob') {
+      const m = this.mobs.get(Math.round(msg.mobId));
+      if (!m || !canFeed(m, msg.itemId) || Math.hypot(m.x - me.x, m.z - me.z) > 6) return;
+      if (!m.kept && [...this.mobs.values()].filter((o) => o.kept).length >= MAX_KEPT_ANIMALS) return;
+      feed(m);
+      this.send(ws, { type: 'fed', itemId: msg.itemId });
+      this.broadcast({ type: 'mobLove', id: m.id });
       return;
     }
 
@@ -545,6 +830,7 @@ export class GameRoom {
       if (!m) return; // already dead / despawned - client was mid-swing
       const dist = Math.hypot(m.x - me.x, m.y + 0.9 - (me.y + 1.6), m.z - me.z);
       if (dist > 5) return; // generous melee-reach sanity check, not full anti-cheat
+      if (!this.canHit(me, m)) return; // walls protect
       const now = Date.now();
       if (me.lastAttackAt && now - me.lastAttackAt < 300) return; // rate-limit swing spam
       me.lastAttackAt = now;
@@ -579,6 +865,7 @@ export class GameRoom {
       // standing at exactly the same height.
       const dist = Math.hypot(target.x - me.x, (target.y + 1.0) - (me.y + 1.6), target.z - me.z);
       if (dist > 5) return; // generous melee-reach sanity check, not full anti-cheat
+      if (!this.canHit(me, target)) return; // walls protect
       const now = Date.now();
       if (me.lastAttackAt && now - me.lastAttackAt < 300) return; // rate-limit swing spam (shared with mobAttack)
       me.lastAttackAt = now;

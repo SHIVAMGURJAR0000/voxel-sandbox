@@ -7,6 +7,7 @@ export class NetClient {
     url, username, mode = 'survival', ticket = null, onKicked, onWelcome, onPlayerJoin, onPlayerLeave, onPlayerUpdate, onBlockChange, onChat,
     onDisconnect, onError, onMobSpawn, onMobsUpdate, onMobDespawn, onMobHurt, onMobAttackPlayer,
     onLootDrop, onTimeSync, onPlayerAttackedBy, onGunHitYou, onArcadeKillFeed, onArcadeScoreboard, onGunTracer,
+    onMessage,
   }) {
     this.url = url;
     this.username = username;
@@ -19,7 +20,7 @@ export class NetClient {
     this.callbacks = {
       onKicked, onWelcome, onPlayerJoin, onPlayerLeave, onPlayerUpdate, onBlockChange, onChat, onDisconnect, onError,
       onMobSpawn, onMobsUpdate, onMobDespawn, onMobHurt, onMobAttackPlayer, onLootDrop, onTimeSync,
-      onPlayerAttackedBy, onGunHitYou, onArcadeKillFeed, onArcadeScoreboard, onGunTracer,
+      onPlayerAttackedBy, onGunHitYou, onArcadeKillFeed, onArcadeScoreboard, onGunTracer, onMessage,
     };
   }
 
@@ -102,7 +103,12 @@ export class NetClient {
       case 'arcadeScoreboard': this.callbacks.onArcadeScoreboard?.(msg); break;
       case 'gunTracer': this.callbacks.onGunTracer?.(msg); break;
       case 'kicked': this.callbacks.onKicked?.(msg); break;
+      default: this.callbacks.onMessage?.(msg); // blocks, chests, breeding - see creation.js
     }
+  }
+
+  send(msg) {
+    this._send(msg);
   }
 
   sendPlayerState(x, y, z, yaw, pitch) {
