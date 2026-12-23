@@ -21,6 +21,7 @@ import (
 	"voxelhub/internal/accounts"
 	"voxelhub/internal/auth"
 	"voxelhub/internal/httpapi"
+	"voxelhub/internal/requests"
 	"voxelhub/internal/rooms"
 	"voxelhub/internal/store"
 )
@@ -63,6 +64,7 @@ func main() {
 		keyPath  = flag.String("key", envOr("HUB_KEY_FILE", ""), "path of the token signing key file (created if missing); empty = ephemeral key, tokens die on restart")
 		origins  = flag.String("origins", envOr("HUB_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"), "comma-separated browser origins allowed to call the API (* = any)")
 		official = flag.String("official", envOr("HUB_OFFICIAL", "main=Official World=16"), "always-on public worlds: code=Name[=capacity],...")
+		admins   = flag.String("admins", envOr("HUB_ADMINS", ""), "comma-separated usernames that may answer feature requests (register the account first)")
 		maxRooms = flag.Int("max-rooms", 3, "player rooms one account may own")
 		emptyTTL = flag.Duration("empty-ttl", 10*time.Minute, "delete a player room after it has been empty this long")
 		hashMem  = flag.Int("hash-concurrency", 4, "max password hashes at once (each uses 64 MiB)")
@@ -109,7 +111,10 @@ func main() {
 		fatal("rooms: " + err.Error())
 	}
 
-	var st store.Store
+	var st interface {
+		store.Store
+		store.RequestStore
+	}
 	switch {
 	case *dbURL != "":
 		dbCtx, cancelDB := context.WithTimeout(context.Background(), 60*time.Second)
@@ -132,6 +137,8 @@ func main() {
 		ServerSecret:   secret,
 		AllowedOrigins: strings.Split(*origins, ","),
 		TrustProxy:     *proxy,
+		Requests:       requests.New(st),
+		Admins:         strings.Split(*admins, ","),
 	}, acc, rm, signer)
 
 	srv := &http.Server{

@@ -15,3 +15,5 @@ services:
         sync: false
       - key: HUB_KEY_B64       # signs logins; generated once by Render and kept
         generateValue: true
+      - key: HUB_ADMINS       # your in-game username: it may answer feature requests
+        sync: false

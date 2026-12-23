@@ -9,3 +9,5 @@ export const CHUNK_SIZE = 16;
 // dropping the top of the dome and its finial every time. 72 gives enough
 // headroom for a taller/bigger dome plus margin for tall mountains.
 export const CHUNK_HEIGHT = 72;
+// Block and item ids are below this. Chunks hold 16-bit ids.
+export const BLOCK_ID_LIMIT = 1024;

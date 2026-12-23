@@ -167,3 +167,12 @@ editing `.env` after the first start: the database keeps the old one.
 | Lobby loads but joining a room fails | `docker compose logs game hub` — `PUBLIC_WS_URL` must be `wss://<domain>/game`, secrets must match |
 | "origin" refusals in game logs | `PUBLIC_URL` differs from the address in the browser (www vs bare domain, http vs https) |
 | Hub exits at start with a database error | `docker compose logs db`; the hub waits 45 s for Postgres |
+
+## Feature requests (who may answer them)
+
+Players who are logged in can send a request from the game ("Request a feature"); it is stored in
+`hub_requests` and `hub_request_messages` (created automatically). To answer them, first **sign up in the
+game with your own username**, then set the environment variable `HUB_ADMINS` to that username (Render:
+service > Environment; Docker: `.env`) and restart. Set it only after the account exists, otherwise
+someone else could register that name. No money moves through the game: you collect it yourself and
+press "Mark paid".

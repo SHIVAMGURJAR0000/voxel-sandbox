@@ -14,6 +14,7 @@
 // with textContent, never as HTML.
 import './hub.css';
 import * as hub from './api.js';
+import { requestsButton, checkUnread } from './requests.js';
 
 const landing = document.getElementById('landingScreen');
 const root = document.getElementById('hubRoot');
@@ -49,6 +50,18 @@ function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = nu
 function poll(fn, ms) { stopPolling(); pollTimer = setInterval(fn, ms); }
 function mount(...nodes) { stopPolling(); root.replaceChildren(...nodes); }
 const hideLanding = () => { stopPolling(); landing.classList.add('hidden'); };
+
+// Solo, survival, one click. The start screen behind is for arcade and custom servers.
+async function playSolo(e) {
+  const button = e.currentTarget;
+  if (!window.__gameReady) {
+    button.disabled = true;
+    button.textContent = 'Preparing the world…';
+    await gameReady();
+  }
+  hideLanding();
+  document.dispatchEvent(new Event('solo:play'));
+}
 
 function setNotice(msg) { try { sessionStorage.setItem(NOTICE_KEY, msg); } catch { /* ignore */ } }
 function takeNotice() {
@@ -148,8 +161,10 @@ function showAuth({ error = '', notice = '', tab = 'login', retry = null } = {})
     retry ? h('p', {}, h('button', { class: 'hub-link', type: 'button', text: 'Try again', onclick: retry })) : null,
     form,
     h('div', { class: 'hub-divider', text: 'or' }),
-    h('button', { class: 'hub-btn secondary block', type: 'button', id: 'hubSolo', text: 'Play solo - no account', onclick: hideLanding }),
+    h('button', { class: 'hub-btn secondary block', type: 'button', id: 'hubSolo', text: '▶ Play now - no account', onclick: playSolo }),
     h('p', { class: 'hub-sub', style: { 'margin-top': '10px', 'margin-bottom': '0', 'font-size': '12px' }, text: 'Solo play works without an account. Multiplayer rooms need one.' }),
+    h('p', { class: 'hub-sub', style: { 'margin-bottom': '0', 'font-size': '12px' } },
+      h('button', { class: 'hub-link', type: 'button', id: 'hubMore', text: 'Arcade or custom server', onclick: hideLanding })),
   ));
   sync();
   user.focus();
@@ -311,11 +326,13 @@ function showLobby() {
       h('h2', { class: 'hub-title', style: { margin: '0' }, text: 'Rooms' }),
       h('div', { class: 'hub-user' }, h('span', { class: 'hub-dot', style: { '--skin': user.profile.skinColor } }), h('b', { text: user.profile.displayName }),
         h('button', { class: 'hub-link', type: 'button', id: 'hubLogout', text: 'Log out', onclick: async () => { await hub.logout(); showAuth({ notice: 'You are logged out.' }); } }),
-        h('button', { class: 'hub-link', type: 'button', text: 'Play solo', onclick: hideLanding }))),
+        h('button', { class: 'hub-link', type: 'button', text: 'Play solo', onclick: playSolo }))),
+    requestsButton('hub-btn secondary block req-open'),
     noticeEl, errEl,
     h('div', { class: 'hub-toolbar' }, createToggle, joinForm),
     joinErr, panel, listEl));
   refresh();
+  checkUnread();
   poll(refresh, 5000);
 }
 

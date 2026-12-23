@@ -14,6 +14,7 @@ import (
 
 	"voxelhub/internal/accounts"
 	"voxelhub/internal/auth"
+	"voxelhub/internal/requests"
 	"voxelhub/internal/rooms"
 	"voxelhub/internal/store"
 )
@@ -33,12 +34,14 @@ func newHub(t *testing.T) *testHub {
 		t.Fatal(err)
 	}
 	sg, _, _ := auth.LoadOrCreateSigner("", "voxelhub")
-	acc := accounts.New(store.NewMemory(), h, sg, accounts.Config{})
+	st := store.NewMemory()
+	acc := accounts.New(st, h, sg, accounts.Config{})
 	rm, err := rooms.New(rooms.Config{Official: []rooms.OfficialWorld{{Code: "main", Name: "Official World", Capacity: 2}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := New(Config{ServerSecret: testSecret, AllowedOrigins: []string{"http://localhost:3000"}}, acc, rm, sg)
+	api := New(Config{ServerSecret: testSecret, AllowedOrigins: []string{"http://localhost:3000"},
+		Requests: requests.New(st), Admins: []string{"boss"}}, acc, rm, sg)
 	ts := httptest.NewServer(api.Handler())
 	t.Cleanup(ts.Close)
 	return &testHub{t: t, ts: ts, signer: sg}

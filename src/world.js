@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BLOCK, BIOMES, BIOME_INFO, getBlock } from './blocks.js';
 import { createNoise2D, createNoise3D, createRNG, fbm, fbm3, ridged } from './rng.js';
 import { perfNow, perfEnd, perfRecord } from './perf.js';
-import { CHUNK_SIZE, CHUNK_HEIGHT } from './chunkConsts.js';
+import { CHUNK_SIZE, CHUNK_HEIGHT, BLOCK_ID_LIMIT } from './chunkConsts.js';
 import { PADDED_SIZE, padIndex, emitsLight } from './mesher.js';
 import { MeshPool } from './meshPool.js';
 import { extraTiles } from './tiles.js';
@@ -41,7 +41,7 @@ const ATLAS_COLS = 8;
 // limit, one tile away from silently overflowing the atlas (index 32
 // would compute an out-of-bounds row and corrupt every UV after it).
 // Bumped for headroom rather than leaving future additions exactly on the edge.
-const ATLAS_ROWS = 24;
+const ATLAS_ROWS = 48;
 const ATLAS_TILES = new Map(); // name -> {u0, v0, u1, v1}
 const TILE_INDEX = new Map();  // name -> position in the atlas, for the icon painter
 let atlasData = null;
@@ -948,7 +948,7 @@ export class Chunk {
   constructor(cx, cz) {
     this.cx = cx;
     this.cz = cz;
-    this.blocks = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
+    this.blocks = new Uint16Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
     this.dirty = true;
     this.mesh = null;
     this.waterMesh = null;
@@ -983,6 +983,10 @@ export class Chunk {
 // Fixed structures. The client and the server build the same ones, so the world
 // rules see the same walls and floors on both sides.
 export const TAJ_SITE = [80, 82];
+/** Where new players stand (and come back to without a bed): a lawn facing the Taj Mahal. */
+export const SPAWN_PLAZA = { x: 106.5, z: 141.5 };
+/** Every chunk the Taj Mahal and its gardens touch. Built whole, and never unloaded. */
+export const TAJ_CHUNKS = { minCX: 4, maxCX: 7, minCZ: 5, maxCZ: 10 };
 export const VILLAGE_TARGETS = [[300, 150], [-180, 260], [200, -260]];
 export const VILLAGE_SEED = 4242;
 
@@ -1220,6 +1224,12 @@ export class World {
               else if (y < 20 && oreRoll > 0.67) blockId = BLOCK.REDSTONE_ORE.id;
               else if (oreRoll > 0.64) blockId = BLOCK.COAL.id;
               else blockId = BLOCK.STONE.id;
+              // Copper and limestone have their own noise, so the other ores stay put.
+              if (blockId === BLOCK.STONE.id && y < 44) {
+                const extra = this.oreNoise(wx * 0.11 + 500, wz * 0.11 - y * 0.09 + 300);
+                if (extra > 0.62) blockId = BLOCK.COPPER_ORE.id;
+                else if (extra < -0.64) blockId = BLOCK.LIMESTONE.id;
+              }
               // Add gravel/clay patches
               if (oreRoll > 0.92 && y < h - 8) blockId = BLOCK.GRAVEL.id;
               if (oreRoll < 0.08 && y < h - 6 && (biome === BIOMES.BEACH || biome === BIOMES.OCEAN)) blockId = BLOCK.CLAY.id;
@@ -1423,9 +1433,9 @@ export class World {
   // vertex buffers into THREE meshes. Lookup tables for tile UVs are built
   // here (the atlas only exists on the main thread) and sent to the workers.
   _buildUVTable() {
-    const table = new Float32Array(256 * 3 * 4);
+    const table = new Float32Array(BLOCK_ID_LIMIT * 3 * 4);
     const faces = ['top', 'bottom', 'north']; // north stands for every side face
-    for (let id = 0; id < 256; id++) {
+    for (let id = 0; id < BLOCK_ID_LIMIT; id++) {
       for (let k = 0; k < 3; k++) {
         const uv = getTileUV(id, faces[k]);
         table.set([uv.u0, uv.v0, uv.u1, uv.v1], (id * 3 + k) * 4);
@@ -1446,7 +1456,7 @@ export class World {
   // (air where a neighbour isn't loaded - same as getBlockAt()). This is all
   // the mesher ever reads, so the worker needs nothing else from the world.
   _snapshotVolume(chunk) {
-    const vol = new Uint8Array(PADDED_SIZE);
+    const vol = new Uint16Array(PADDED_SIZE);
     const S = CHUNK_SIZE, H = CHUNK_HEIGHT;
     const own = chunk.blocks;
     for (let y = 0; y < H; y++) {
@@ -1775,13 +1785,22 @@ export class World {
     const FLAT = this.getHeightAt(siteCx, siteCz);
     const baseY = FLAT + 1;
 
-    // Flatten the platform + forecourt (garden channels self-level per
-    // column further out, so they don't need pre-flattening here).
+    // All the ground first: a chunk generated half way through would bring its trees back.
+    for (let cx = TAJ_CHUNKS.minCX; cx <= TAJ_CHUNKS.maxCX; cx++) {
+      for (let cz = TAJ_CHUNKS.minCZ; cz <= TAJ_CHUNKS.maxCZ; cz++) this.ensureChunk(cx, cz);
+    }
+
+    // Level the platform and the gardens up to the perimeter wall, and take
+    // away the wild trees, so the view from the gate is open and nobody has to
+    // jump off a hill to reach the Taj.
+    const trees = new Set([BLOCK.WOOD.id, BLOCK.LEAVES.id]);
     for (let x = bx - 1; x <= bx + PW + 3; x++) {
-      for (let z = bz - 1; z <= bz + PD + 9; z++) {
+      for (let z = bz - 1; z <= bz + PD + 46; z++) {
         const h = this.getHeightAt(x, z);
         if (h < FLAT) for (let y = h + 1; y <= FLAT; y++) this.setBlockAt(x, y, z, S);
         if (h > FLAT && h < CHUNK_HEIGHT - 1) for (let y = FLAT + 1; y <= h; y++) this.setBlockAt(x, y, z, A);
+        for (let y = FLAT + 1; y < CHUNK_HEIGHT; y++) if (trees.has(this.getBlockAt(x, y, z))) this.setBlockAt(x, y, z, A);
+        if (z > bz + PD) this.setBlockAt(x, FLAT, z, BLOCK.GRASS.id);
       }
     }
 
@@ -2269,6 +2288,12 @@ export class World {
   }
 
   findSpawn() {
+    // The lawn: on top of whatever is there now, so nobody starts inside a build.
+    const px = Math.floor(SPAWN_PLAZA.x), pz = Math.floor(SPAWN_PLAZA.z);
+    this.ensureChunk(...this.worldToChunk(px, pz));
+    let top = CHUNK_HEIGHT - 1;
+    while (top > 0 && this.getBlockAt(px, top, pz) === BLOCK.AIR.id) top--;
+    if (top > 0) return { x: SPAWN_PLAZA.x, y: top, z: SPAWN_PLAZA.z };
     // Search in expanding rings for a land position above water level
     // with clear space above (no trees/obstructions in player height)
     for (let radius = 0; radius < 30; radius++) {

@@ -11,7 +11,12 @@
   <div id="hud">
     <div id="crosshair">+</div>
     
-    <button id="aiAgentTriggerBtn" class="hud-top-btn">🤖 AI Agent (Key K)</button>
+
+    <div id="compass">
+      <div id="compassHome" class="compass-item hidden"><span class="arrow">↑</span> 🏠 <span class="dist"></span></div>
+      <div id="compassDeath" class="compass-item hidden"><span class="arrow">↑</span> 💀 <span class="dist"></span></div>
+    </div>
+    <div id="itemName"></div>
 
     <div id="statusBars">
       <div id="hearts"></div>
@@ -20,6 +25,13 @@
     </div>
 
     <div id="targetBlockInfo">Target: <span id="targetBlockName">Air</span></div>
+
+    <!-- What to do next (src/guide.js). -->
+    <div id="goalCard" class="hidden">
+      <div><span class="goal-count"></span><button type="button" id="goalHide" title="Hide (G)">✕</button></div>
+      <div class="goal-text"></div>
+      <div class="goal-how"></div>
+    </div>
 
     <div id="stats">
       <div>FPS: <span id="fps">0</span></div>
@@ -45,12 +57,12 @@
       <button id="cancelAiBtn">Stop AI</button>
     </div>
 
-    <!-- In-Game AI Companion Chat Log -->
+    <!-- Messages: each shows for a few seconds; Enter shows the recent ones again. -->
     <div id="aiChatLogContainer">
-      <div id="aiChatLogHeader">💬 Stevie AI Agent Chat</div>
-      <div id="aiChatLog">
-        <div class="chat-msg system">🤖 Stevie AI Companion Ready! Press <b>K</b> to give a command (e.g. "create a house", "create a farm", "create a pyramid").</div>
-      </div>
+      <div id="aiChatLog"></div>
+      <button id="chatToggle" type="button" title="Show or hide messages (M)">
+        💬 Chat <small>beta</small> <span id="chatUnread"></span> <span id="chatArrow">▾</span>
+      </button>
     </div>
 
     <div id="hotbarContainer">
@@ -65,7 +77,7 @@
       <div><b>Mouse</b> look &nbsp; <b>Left click</b> mine &nbsp; <b>Right click</b> place / use / eat / feed</div>
       <div><b>E</b> recipe book &nbsp; <b>Shift + right click</b> place on a chest, door or table</div>
       <div><b>1-9</b> hotbar slot &nbsp; <b>E</b> inventory &nbsp; <b>K</b> AI Agent &nbsp; <b>R</b> fly &nbsp; <b>F</b> fog</div>
-      <div><b>Esc</b> pause menu</div>
+      <div><b>V</b> vehicle view &nbsp; <b>Enter</b> chat &nbsp; <b>M</b> hide chat &nbsp; <b>H</b> this help &nbsp; <b>G</b> goals &nbsp; <b>F3</b>/<b>P</b> details &nbsp; <b>Esc</b> pause menu</div>
     </div>
   </div>
 
@@ -171,9 +183,11 @@
   <div id="chestModal" class="modal hidden">
     <div class="inventory-window">
       <div class="inventory-header">
-        <span>Chest</span>
+        <span id="chestTitle">Chest</span>
         <button id="closeChestBtn">✕</button>
       </div>
+      <div id="chestStatus" class="machine-status"></div>
+      <details class="machine-recipes"><summary>What it can make</summary><div id="chestRecipes"></div></details>
       <div id="chestGrid" class="grid-9x3"></div>
       <div class="section-label">Inventory Storage</div>
       <div id="chestStorageGrid" class="grid-9x3"></div>
@@ -234,6 +248,7 @@
       <h2>Game Paused</h2>
       <button id="resumeBtn" class="menu-btn">Resume Game</button>
       <button id="leaveRoomBtn" class="menu-btn secondary hidden">⬅ Leave Room</button>
+      <button id="requestsBtn" class="menu-btn secondary">✨ Request a feature <span class="req-badge"></span></button>
       <button id="saveWorldBtn" class="menu-btn">💾 Save World</button>
       <button id="resetWorldBtn" class="menu-btn danger">🗑 Reset World</button>
       
@@ -274,7 +289,7 @@
       <p class="subtitle">A complete 3D voxel world with Autonomous AI Companion</p>
       
       <div class="start-info">
-        <p>🤖 Autonomous AI Agent companion character (Press K or click AI button)</p>
+        <p>🤖 Autonomous AI Agent companion character (Press K)</p>
         <p>🌍 Infinite procedural terrain, 3D ocean waves, caves & Taj Mahal</p>
         <p>⛏️ Mine blocks, gather 3D item drops & craft tools (Pickaxes, Tables)</p>
         <p>🎵 Realistic procedural audio engine & C418-style ambient music</p>

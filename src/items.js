@@ -82,7 +82,7 @@ export class ItemEntity {
     }
 
     // Magnet pull toward player if within 2.2 blocks
-    const distToPlayer = this.position.distanceTo(playerPos);
+    const distToPlayer = playerPos ? this.position.distanceTo(playerPos) : Infinity; // nobody: a corpse picks nothing up
     if (distToPlayer < 2.2) {
       const dir = playerPos.clone().sub(this.position).normalize();
       const pullSpeed = Math.max(4.0, (2.2 - distToPlayer) * 8.0);

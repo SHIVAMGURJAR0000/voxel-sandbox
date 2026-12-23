@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildVehicle } from './vehicleModels.js';
 
 function colorForId(id) {
   // Deterministic distinct-ish hue per player id so multiple remote players
@@ -84,6 +85,25 @@ export class RemotePlayer {
     this.scene.add(this.group);
   }
 
+  /** Shows them in a vehicle (with the model's own seated rider), or on foot. */
+  setRide(type) {
+    if ((type || null) === (this.ride || null)) return;
+    this.ride = type || null;
+    this._dropVehicle();
+    for (const part of this.group.children) if (part !== this.nameTag) part.visible = !this.ride;
+    if (!this.ride) return;
+    this.vehicle = buildVehicle(this.ride);
+    this.vehicle.rider.visible = true;
+    this.group.add(this.vehicle.group);
+  }
+
+  _dropVehicle() {
+    if (!this.vehicle) return;
+    this.group.remove(this.vehicle.group);
+    this.vehicle.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    this.vehicle = null;
+  }
+
   setTarget(x, y, z, yaw) {
     this.targetPosition.set(x, y, z);
     this.targetYaw = yaw;
@@ -101,11 +121,17 @@ export class RemotePlayer {
     while (dYaw < -Math.PI) dYaw += Math.PI * 2;
     this.yaw += dYaw * Math.min(1, dt * 12);
 
+    const moved = Math.hypot(this.position.x - this.group.position.x, this.position.z - this.group.position.z);
     this.group.position.copy(this.position);
     this.group.rotation.y = this.yaw;
+    for (const s of this.vehicle?.spinners || []) {
+      if (s.driven === 'wheel') s.part.rotation[s.axis] -= moved / s.radius;
+      else s.part.rotation[s.axis] += s.rate * dt;
+    }
   }
 
   dispose() {
+    this._dropVehicle();
     this.scene.remove(this.group);
     this.group.traverse((obj) => {
       if (obj.geometry) obj.geometry.dispose();

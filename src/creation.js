@@ -5,14 +5,16 @@
 // In solo play the world rules (sim.js) run here; in multiplayer the server
 // runs them and this class only sends requests and applies what comes back.
 import * as THREE from 'three';
-import { BLOCK, getBlock, getBlockColor, getDrops, toolNeeded, canonicalId } from './blocks.js';
+import { BLOCK, getBlock, getBlockColor, getDrops, toolNeeded, harvestTier, canonicalId } from './blocks.js';
 import { raycastBlocks } from './raycast.js';
 import { SignLayer } from './signs.js';
 import { cleanSignLines } from './signText.js';
 import { Sim } from './sim.js';
+import { MACHINES, isContainer, lostContainer, describe, recipeText } from './industry.js';
 import { planUse } from './placement.js';
 import { canFeed, feed } from './animals.js';
 import { Inventory, swapStack } from './inventory.js';
+import { howToMake } from './howTo.js';
 import { RECIPES, matchRecipe, layout, gridSizeFor, ingredientsOf } from './recipes.js';
 import { storage } from './storage.js';
 import { audio } from './audio.js';
@@ -46,6 +48,12 @@ export class Creation {
         storage.saveBlockEdit(x, y, z, id, false);
       },
       isLoaded: (x, z) => !!game.world.getChunk(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)),
+      getSlots: (x, y, z) => storage.getChest(x, y, z, CHEST_SLOTS),
+      setSlots: (x, y, z, slots) => {
+        storage.setChest(x, y, z, slots);
+        const open = this.chest;
+        if (open && open.x === x && open.y === y && open.z === z) { open.slots = slots.slice(); this.renderChest(); }
+      },
     });
     for (const [chunkKey, edits] of storage.modifiedBlocks) {
       const [cx, cz] = chunkKey.split(',').map(Number);
@@ -74,14 +82,17 @@ export class Creation {
     const item = held ? getBlock(held.id) : null;
 
     if (!sneaking) {
+      if (getBlock(blockId)?.parked) { game.vehicles.board(x, y, z); return; }
       if (blockId === BLOCK.CRAFTING_TABLE.id) { game.toggleInventory(true); return; }
       if (blockId === BLOCK.FURNACE.id) { game.toggleFurnaceModal(); return; }
-      if (blockId === BLOCK.CHEST.id) { this.openChest(x, y, z); return; }
+      if (isContainer(blockId)) { this.openChest(x, y, z); return; }
+      if (getBlock(blockId)?.tv) { game.video.use(target); return; }
       if (getBlock(blockId)?.bed) { this.sleep(x, y, z); return; }
       if (getBlock(blockId)?.sign) { this.openSignEditor(x, y, z); return; }
       if (getBlock(blockId)?.interactive) { this.interact(x, y, z); return; }
     }
     if (!item) return;
+    if (item.heals || item.camera || item.phone) { this.useHeld(item); return; }
 
     if (item.isBoneMeal && getBlock(blockId)?.sapling) {
       this.interact(x, y, z);
@@ -115,6 +126,22 @@ export class Creation {
     if (item.isFood) this.eat(item);
   }
 
+  /** Right click with something that works in the hand. */
+  useHeld(item) {
+    const { game } = this;
+    const { player } = game;
+    if (item.isFood) this.eat(item);
+    else if (item.heals) {
+      if (player.health >= player.maxHealth) return;
+      player.health = Math.min(player.maxHealth, player.health + item.heals);
+      if (game.gameMode !== 'creative') this.consumeSelected();
+    } else if (item.camera) game.video.toggleRecording();
+    else if (item.phone) {
+      const { x, y, z } = player.position;
+      this.say(`You are at ${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)}. It is ${game.dayNight.sun.intensity > 0.3 ? 'day' : 'night'}.`);
+    }
+  }
+
   eat(item) {
     const { player } = this.game;
     if (player.hunger >= player.maxHunger) return; // not hungry
@@ -132,6 +159,8 @@ export class Creation {
     const { game } = this;
     const before = game.world.getBlockAt(x, y, z);
     game.world.setBlockAt(x, y, z, id);
+    const placed = Object.keys(BLOCK).find((k) => BLOCK[k].id === canonicalId(id));
+    if (id !== BLOCK.AIR.id && placed) game.guide?.note(`placed:${placed}`);
     game.persistBlockEdit(x, y, z, id);
     game.markAroundDirty(x, z);
     this.afterOwnEdit(x, y, z, before);
@@ -270,7 +299,7 @@ export class Creation {
   afterOwnEdit(x, y, z, before) {
     if (this.multiplayer) return; // the server does this
     const id = this.game.world.getBlockAt(x, y, z);
-    if (before === BLOCK.CHEST.id && id !== BLOCK.CHEST.id) this.spillSoloChest(x, y, z);
+    if (lostContainer(before, id)) this.spillSoloChest(x, y, z);
     this.sim.afterChange(x, y, z, before);
     this.flushSim();
   }
@@ -286,7 +315,7 @@ export class Creation {
     if (changes.length) storage.persistWorldEdits();
     for (const [x, y, z, , old] of changes) this.forgetSign(x, y, z, old);
     for (const [x, y, z, id, old] of changes) {
-      if (old === BLOCK.CHEST.id && id !== BLOCK.CHEST.id) this.spillSoloChest(x, y, z);
+      if (lostContainer(old, id)) this.spillSoloChest(x, y, z);
     }
     this.showChanges(changes);
     for (const d of drops) this.spawnDrops(d);
@@ -441,6 +470,7 @@ export class Creation {
     copy.stowLooseItems();
     const f = this.game.furnace;
     for (const s of [f.inputSlot, f.fuelSlot, f.outputSlot]) if (s) copy.addPartial(s.id, s.count);
+    if (this.game.vehicles?.active) copy.addPartial(this.game.vehicles.active.item, 1);
     return copy.serialize();
   }
 
@@ -457,7 +487,9 @@ export class Creation {
     const { game } = this;
     if (game.multiplayer || game.arcadeMode || !game._playing || game._noAutosave || game.player.isDead) return;
     const data = this.snapshot();
-    storage.savePlayerState(game.player, { serialize: () => data }, game.gameMode, 1337, game.villagerReputation);
+    const ride = game.vehicles?.active;
+    const who = ride ? { ...game.player, position: ride.ground } : game.player;
+    storage.savePlayerState(who, { serialize: () => data }, game.gameMode, 1337, game.villagerReputation);
   }
 
   update(dt) {
@@ -472,14 +504,17 @@ export class Creation {
     this._saveClock += dt;
     if (this._saveClock >= AUTOSAVE_SECONDS) { this._saveClock = 0; this.saveSolo(); }
     this._drawCursor();
+    this.renderStatus();
     this.signs.update(dt);
   }
 
   // ---- chests ------------------------------------------------------------------
 
   openChest(x, y, z) {
-    const lid = getBlock(this.game.world.getBlockAt(x, y + 1, z));
-    if (lid?.solid && !lid.transparent && !lid.shape) return; // no room to lift the lid
+    if (this.game.world.getBlockAt(x, y, z) === BLOCK.CHEST.id) {
+      const lid = getBlock(this.game.world.getBlockAt(x, y + 1, z));
+      if (lid?.solid && !lid.transparent && !lid.shape) return; // no room to lift the lid
+    }
     const slots = this.multiplayer ? new Array(CHEST_SLOTS).fill(null) : storage.getChest(x, y, z, CHEST_SLOTS);
     this.chest = { x, y, z, slots };
     if (this.multiplayer) this.game.net.send({ type: 'chestOpen', x, y, z });
@@ -533,8 +568,24 @@ export class Creation {
     this.renderChest();
   }
 
+  // What the open container is and, for a machine, what it is waiting for.
+  renderStatus() {
+    if (!this.chest) return;
+    const { x, y, z, slots } = this.chest;
+    const world = this.game.world;
+    const title = getBlock(world.getBlockAt(x, y, z))?.name || 'Chest';
+    const [first = '', ...rest] = describe((a, b, c) => world.getBlockAt(a, b, c), x, y, z, slots);
+    const text = [title, first, ...rest].join('\n');
+    if (text === this._status) return;
+    this._status = text;
+    $('chestTitle').textContent = title;
+    $('chestStatus').textContent = first;
+    $('chestRecipes').textContent = rest.join('\n');
+  }
+
   renderChest() {
     if (!this.chest) return;
+    this.renderStatus();
     const grid = $('chestGrid');
     grid.innerHTML = '';
     this.chest.slots.forEach((item, i) => {
@@ -641,9 +692,9 @@ export class Creation {
         this.closeSignEditor(true);
       }
     });
-    $('bookSearch').addEventListener('input', () => this.renderBook());
-    $('bookTabRecipes').addEventListener('click', () => { this._bookTab = 'recipes'; this.renderBook(); });
-    $('bookTabAll').addEventListener('click', () => { this._bookTab = 'all'; this.renderBook(); });
+    $('bookSearch').addEventListener('input', () => { this._howTo = null; this.renderBook(); });
+    $('bookTabRecipes').addEventListener('click', () => { this._howTo = null; this._bookTab = 'recipes'; this.renderBook(); });
+    $('bookTabAll').addEventListener('click', () => { this._howTo = null; this._bookTab = 'all'; this.renderBook(); });
   }
 
   // Items available for crafting: the slots plus whatever is already on the grid.
@@ -665,6 +716,7 @@ export class Creation {
     const list = $('bookList');
     const scroll = list.scrollTop;
     list.innerHTML = '';
+    if (this._howTo) { this._renderHowTo(list, this._howTo); return; }
     const query = $('bookSearch').value.trim().toLowerCase();
     const matches = (id) => getBlock(id).name.toLowerCase().includes(query);
     if (this._bookTab === 'all') this._renderPalette(list, matches);
@@ -681,11 +733,14 @@ export class Creation {
       const def = getBlock(id);
       const el = this.slotElement({ id, count: 1 });
       el.addEventListener('click', () => {
-        const single = def.isTool || def.isWeapon || def.isArmor || def.isHoe || def.isGun || def.isFireStarter || def.bucket || def.bed;
+        const single = def.isTool || def.isWeapon || def.isArmor || def.isHoe || def.isGun || def.isFireStarter || def.bucket || def.bed
+          || def.vehicle || def.camera || def.phone;
         this.game.inventory.addPartial(id, single ? 1 : 64);
         this.game.updateHotbarUI();
         this.game.renderInventoryModal();
       });
+      el.addEventListener('contextmenu', (e) => { e.preventDefault(); this.showHowTo(id); });
+      el.title += ' (right-click: how to make it)';
       grid.appendChild(el);
     }
     list.appendChild(grid);
@@ -715,9 +770,86 @@ export class Creation {
         + (fits ? '' : ' · needs Crafting Table');
       text.append(name, needs);
       row.appendChild(text);
+      row.appendChild(this._howButton(recipe.out));
       row.addEventListener('click', () => this.fillRecipe(recipe));
       list.appendChild(row);
     }
+    this._renderProcesses(list, matches);
+  }
+
+  // What the machines turn into what: to read, not to click.
+  _renderProcesses(list, matches) {
+    for (const machine of Object.values(MACHINES)) {
+      for (const recipe of machine.recipes) {
+        if (!matches(recipe.out[0].id)) continue;
+        const row = document.createElement('div');
+        row.className = 'recipe process';
+        row.appendChild(this.icon(recipe.out[0].id, recipe.out[0].n));
+        const text = document.createElement('div');
+        text.className = 'recipe-text';
+        const name = document.createElement('div');
+        name.className = 'recipe-name';
+        name.textContent = `${getBlock(recipe.out[0].id).name} · in the ${machine.name}`;
+        const needs = document.createElement('div');
+        needs.className = 'recipe-needs';
+        needs.textContent = recipeText(recipe);
+        text.append(name, needs);
+        row.appendChild(text);
+        row.appendChild(this._howButton(recipe.out[0].id));
+        list.appendChild(row);
+      }
+    }
+  }
+
+  showHowTo(id) {
+    this._howTo = id;
+    $('bookList').scrollTop = 0;
+    this.renderBook();
+  }
+
+  _howButton(id) {
+    const button = document.createElement('span');
+    button.className = 'recipe-how';
+    button.textContent = '?';
+    button.title = 'How do I make it, from the start?';
+    button.addEventListener('click', (e) => { e.stopPropagation(); this.showHowTo(id); });
+    return button;
+  }
+
+  // Raw material first, then every step in order.
+  _renderHowTo(list, target) {
+    const name = (id) => getBlock(id).name;
+    const line = (className, text) => {
+      const el = document.createElement('div');
+      el.className = className;
+      el.textContent = text;
+      list.appendChild(el);
+      return el;
+    };
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'how-back';
+    back.textContent = '← Back';
+    back.addEventListener('click', () => { this._howTo = null; this.renderBook(); });
+    list.appendChild(back);
+    line('how-title', `How to make: ${name(target)}`);
+    const plan = howToMake(target);
+    if (!plan) { line('how-line', 'This one is found in the world.'); return; }
+    line('how-head', '1. Collect');
+    for (const r of plan.raw) line('how-line', `${r.n} × ${name(r.id)} (${r.hint})`);
+    if (plan.stations.length) {
+      line('how-head', '2. You need');
+      for (const id of plan.stations) {
+        const el = line('how-line how-link', name(id));
+        el.title = 'How to make this';
+        el.addEventListener('click', () => this.showHowTo(id));
+      }
+      line('how-note', 'Machines need power next to them. A furnace needs fuel.');
+    }
+    if (plan.steps.length) line('how-head', `${plan.stations.length ? 3 : 2}. Make, in this order`);
+    plan.steps.forEach((s, i) => {
+      line('how-line', `${i + 1}) ${s.where}: ${s.inputs.map((p) => `${p.n} ${name(p.id)}`).join(' + ')} → ${s.n} ${name(s.id)}`);
+    });
   }
 
   /** Lays a recipe out on the crafting grid from the inventory. */
@@ -758,8 +890,10 @@ export class Creation {
   }
 
   /** Items dropped by breaking a block with `id` at `pos`. */
-  dropBlock(id, pos) {
+  dropBlock(id, pos, placed = false) {
     if (this.game.gameMode === 'creative') return;
+    // What somebody put down comes back as it was, whatever you break it with.
+    if (placed && harvestTier(id)) { this.game.items.spawnDrop(canonicalId(id), pos, 1); return; }
     const needs = toolNeeded(id, this.game.inventory.getSelectedItem()?.id);
     if (needs) { this.say(`You need a ${needs} to collect this.`); return; }
     for (const d of getDrops(id)) this.game.items.spawnDrop(d.id, pos, d.count);

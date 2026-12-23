@@ -171,3 +171,39 @@ h2.hub-title { font-size: 22px; margin-bottom: 6px; }
   .hub-toolbar .join-code .hub-input { flex: 1; width: auto; }
   .hub-row { flex-wrap: wrap; }
 }
+
+/* ---- feature requests (requests.js) ---- */
+#requestsPanel {
+  position: fixed; inset: 0; z-index: 700; display: flex; align-items: flex-start; justify-content: center;
+  background: rgba(8, 10, 20, 0.85); overflow-y: auto; padding: 4vh 16px; color: #fff; text-align: left;
+}
+.req-card { background: #1b2140; padding: 24px; }
+.req-card .hub-topbar { margin-bottom: 14px; }
+.req-body { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.req-body > .hub-link { align-self: flex-start; }
+.req-body .hub-tabs { margin-bottom: 0; }
+.req-row {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 10px 12px; border-radius: 10px;
+  background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); color: #fff; font: inherit; cursor: pointer;
+}
+.req-row:hover { border-color: #4caf50; }
+.req-title { font-weight: 700; overflow-wrap: anywhere; }
+.req-meta { font-size: 12px; opacity: 0.75; }
+.req-dot { color: #ff6b6b; margin-right: 6px; }
+.req-text { resize: vertical; }
+.req-messages { display: flex; flex-direction: column; gap: 8px; max-height: 36vh; overflow-y: auto; margin-top: 8px; }
+.req-message {
+  align-self: flex-start; max-width: 85%; padding: 8px 12px; border-radius: 10px; font-size: 14px;
+  background: rgba(255,255,255,0.09); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.req-message.me { align-self: flex-end; background: rgba(76,175,80,0.22); }
+.req-message b { font-size: 12px; opacity: 0.8; }
+.req-message small { display: block; margin-top: 4px; font-size: 10px; opacity: 0.55; }
+.req-actions, .req-send, .req-admin { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.req-actions:empty { display: none; }
+.req-actions .hub-sub { width: 100%; margin: 0; }
+.req-send { justify-content: space-between; }
+.req-admin[hidden] { display: none; }
+.req-price { width: 110px; }
+.req-open { margin-bottom: 12px; }
+.req-badge:not(:empty) { display: inline-block; min-width: 18px; border-radius: 9px; padding: 0 6px; background: #c0392b; font-size: 12px; }

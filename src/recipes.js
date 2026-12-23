@@ -99,6 +99,23 @@ export const RECIPES = [
   shapeless(B.STICKY_PISTON, 1, B.PISTON, B.WHEAT), // no slime here: wheat makes the glue
   shaped(B.REDSTONE_BLOCK, 1, ['RRR', 'RRR', 'RRR'], { R: B.WIRE }),
   shapeless(B.WIRE, 9, B.REDSTONE_BLOCK),
+  // workshop: the first machines are built by hand, everything else by them
+  shaped(B.CRUSHER, 1, ['CIC', 'CIC', 'CCC'], { C: B.COBBLE, I: B.IRON_INGOT }),
+  shaped(B.BLAST_FURNACE, 1, ['BBB', 'BFB', 'BBB'], { B: B.BRICK, F: B.FURNACE }),
+  shaped(B.PRESS, 1, ['III', ' I ', 'CCC'], { I: B.IRON_INGOT, C: B.COBBLE }),
+  shaped(B.WIRE_DRAWER, 1, ['PPP', 'ICI', 'PPP'], { P: B.PLANKS, I: B.IRON_INGOT, C: B.COBBLE }),
+  shaped(B.CUTTER, 1, ['III', 'PIP', 'PPP'], { I: B.IRON_INGOT, P: B.PLANKS }),
+  shaped(B.MIXER, 1, ['I I', 'IPI', 'III'], { I: B.IRON_INGOT, P: B.PLANKS }),
+  shaped(B.LOOM, 1, ['SSS', 'S S', 'PPP'], { S: B.STICK, P: B.PLANKS }),
+  shaped(B.ASSEMBLER, 1, ['III', 'PTP', 'PPP'], { I: B.IRON_INGOT, P: B.PLANKS, T: B.CRAFTING_TABLE }),
+  shaped(B.HAND_CRANK, 1, ['SS', ' S', ' I'], { S: B.STICK, I: B.IRON_INGOT }),
+  shaped(B.WATER_WHEEL, 1, ['PSP', 'SIS', 'PSP'], { P: B.PLANKS, S: B.STICK, I: B.IRON_INGOT }),
+  shaped(B.COAL_ENGINE, 1, ['III', 'IFI', 'CCC'], { I: B.IRON_INGOT, F: B.FURNACE, C: B.COBBLE }),
+  shaped(B.BOAT, 1, ['P P', 'PPP'], { P: B.PLANKS }),
+  shapeless(B.BANDAGE, 2, B.CLOTH),
+  shaped(B.CAR, 1, ['WGW', 'MCB', 'WSW'], { W: B.WHEEL, G: B.GLASS, M: B.MOTOR, C: B.CHIP, B: B.BATTERY, S: B.STEEL_SHEET }),
+  shaped(B.PLANE, 1, [' R ', 'SMS', 'WBW'], { R: B.ROTOR_BLADE, S: B.STEEL_SHEET, M: B.MOTOR, W: B.WHEEL, B: B.BATTERY }),
+  shaped(B.HELICOPTER, 1, ['RRR', 'GCG', 'MBM'], { R: B.ROTOR_BLADE, G: B.GLASS, C: B.CHIP, M: B.MOTOR, B: B.BATTERY }),
 ];
 
 function trim(grid, size) {
@@ -167,6 +184,7 @@ export const SMELT_RECIPES = [
   { input: B.STONE.id, output: B.SMOOTH_STONE.id, time: 3 },
   { input: B.CLAY.id, output: B.BRICK.id, time: 3 },
   { input: B.RAW_MEAT.id, output: B.COOKED_MEAT.id, time: 3 },
+  { input: B.DOUGH.id, output: B.BREAD.id, time: 3 },
 ];
 
 // Seconds of burn time per single unit of fuel.

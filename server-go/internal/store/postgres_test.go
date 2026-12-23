@@ -51,6 +51,31 @@ func TestPostgresConformance(t *testing.T) {
 	})
 }
 
+func TestPostgresRequests(t *testing.T) {
+	url := os.Getenv("HUB_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("HUB_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	schema := "hubtest_requests"
+	_, _ = admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") //nolint:errcheck
+	pg, err := store.NewPostgres(ctx, url, 5*time.Second, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	storetest.RunRequests(t, pg)
+}
+
 // Accounts must survive a restart: that is the whole point of this store.
 func TestPostgresSurvivesReconnect(t *testing.T) {
 	url := os.Getenv("HUB_TEST_DATABASE_URL")

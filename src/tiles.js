@@ -1,6 +1,7 @@
 // Procedural art for the building, farming and redstone blocks and for the item
 // icons. Browser only (draws on canvases); world.js adds these to the atlas.
 // Drawing is on a 16x16 grid whatever the tile size is.
+import { BLOCK } from './blocks.js';
 
 export function* extraTiles(TILE, rng, getImage) {
   const s = TILE / 16;
@@ -26,6 +27,79 @@ export function* extraTiles(TILE, rng, getImage) {
     }
   }
   const frame = (r, color) => { r(0, 0, 16, 1, color); r(0, 15, 16, 1, color); r(0, 0, 1, 16, color); r(15, 0, 1, 16, color); };
+
+  // ---- materials, parts and machines: drawn from each one's `look` ----
+  const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
+  const dark = 'rgba(0,0,0,0.4)', light = 'rgba(255,255,255,0.35)', metal = '#c9d2da';
+  const icons = {
+    powder: (r, c) => { r(5, 7, 6, 2, c); r(3, 9, 10, 2, c); r(2, 11, 12, 3, c); r(6, 8, 2, 1, light); r(2, 13, 12, 1, dark); },
+    ball: (r, c) => { r(5, 3, 6, 10, c); r(3, 5, 10, 6, c); r(5, 5, 3, 2, light); r(5, 12, 6, 1, dark); },
+    ingot: (r, c) => { r(2, 7, 12, 5, c); r(4, 5, 10, 2, c); r(2, 11, 12, 1, dark); r(5, 6, 5, 1, light); },
+    sheet: (r, c) => { r(2, 4, 12, 9, c); r(2, 4, 12, 1, light); r(2, 12, 12, 1, dark); },
+    coil: (r, c) => { for (let i = 0; i < 4; i++) { r(3, 3 + i * 3, 10, 2, c); r(3, 4 + i * 3, 10, 1, dark); } r(12, 3, 2, 11, c); },
+    rod: (r, c) => { for (let i = 0; i < 11; i++) r(2 + i, 12 - i, 3, 2, c); r(4, 10, 1, 1, light); },
+    gear: (r, c) => { r(4, 4, 8, 8, c); for (const [x, y] of [[7, 1], [7, 13], [1, 7], [13, 7]]) r(x, y, 2, 2, c); r(6, 6, 4, 4, dark); },
+    disc: (r, c) => { r(4, 2, 8, 12, c); r(2, 4, 12, 8, c); r(5, 4, 4, 2, light); },
+    magnet: (r, c) => { r(3, 3, 3, 9, c); r(10, 3, 3, 9, c); r(3, 10, 10, 3, c); r(3, 3, 3, 3, metal); r(10, 3, 3, 3, metal); },
+    motor: (r, c) => { r(3, 4, 9, 9, c); r(12, 7, 3, 3, metal); for (const y of [5, 8, 11]) r(4, y, 7, 1, light); r(4, 13, 2, 2, dark); r(9, 13, 2, 2, dark); },
+    chip: (r, c) => { r(4, 4, 8, 8, c); for (const i of [5, 8, 11]) { r(i - 1, 1, 1, 3, metal); r(i - 1, 12, 1, 3, metal); r(1, i - 1, 3, 1, metal); r(12, i - 1, 3, 1, metal); } r(6, 6, 4, 4, dark); },
+    battery: (r, c) => { r(5, 3, 6, 12, c); r(7, 1, 2, 2, metal); r(5, 3, 6, 3, '#d8a030'); r(7, 9, 2, 1, '#fff'); },
+    bicycle: (r, c) => { for (const x of [1, 10]) { r(x, 9, 5, 5, '#222'); r(x + 1, 10, 3, 3, metal); } r(4, 7, 8, 1, c); r(3, 7, 1, 5, c); r(11, 5, 1, 7, c); r(10, 4, 3, 1, c); r(5, 5, 3, 1, '#222'); },
+    scooter: (r, c) => { for (const x of [2, 11]) r(x, 11, 3, 3, '#222'); r(3, 10, 10, 2, c); r(11, 3, 2, 8, c); r(9, 2, 5, 2, '#222'); },
+    boat: (r, c) => { r(1, 8, 14, 3, c); r(3, 11, 10, 2, c); r(7, 2, 1, 6, '#5a3f1c'); r(8, 2, 5, 4, '#eee'); r(0, 13, 16, 2, '#3a7bd5'); },
+    bandage: (r, c) => { r(2, 6, 12, 5, c); r(6, 6, 4, 5, '#d9c9a8'); r(7, 7, 2, 3, '#d63031'); r(6, 8, 4, 1, '#d63031'); },
+    bottle: (r, c) => { r(6, 1, 4, 3, '#8a5a3a'); r(4, 4, 8, 11, '#dff'); r(5, 8, 6, 6, c); r(5, 5, 2, 3, '#fff'); },
+    camera: (r, c) => { r(1, 5, 14, 9, c); r(3, 3, 5, 2, c); r(6, 6, 7, 7, '#111'); r(8, 8, 3, 3, '#6fb4ff'); r(2, 6, 2, 2, '#d63031'); },
+    phone: (r, c) => { r(4, 1, 8, 14, c); r(5, 3, 6, 9, '#6fb4ff'); r(7, 13, 2, 1, metal); },
+    book: (r, c) => { r(3, 2, 10, 12, c); r(11, 3, 2, 10, '#f5f2e6'); r(5, 4, 5, 2, '#d8b060'); },
+    ore: (r, c) => { grain(r, 0x808080, 20); for (const [x, y] of [[2, 3], [9, 2], [6, 7], [11, 10], [3, 11]]) { r(x, y, 3, 2, c); r(x + 1, y + 2, 2, 1, c); } },
+    rock: (r, c, rgb) => { grain(r, rgb, 18); r(3, 4, 4, 1, dark); r(8, 10, 5, 1, dark); },
+    road: (r, c, rgb) => { grain(r, rgb, 16); r(7, 1, 2, 5, '#e8c440'); r(7, 10, 2, 5, '#e8c440'); },
+    cable: (r, c) => { r(0, 0, 16, 16, '#2b2b2b'); r(2, 2, 12, 12, c); r(6, 6, 4, 4, '#2b2b2b'); },
+    tv: (r, c) => { r(0, 0, 16, 16, '#3a3a3a'); r(1, 1, 14, 12, c); r(2, 2, 4, 2, '#333c55'); r(6, 14, 4, 2, '#222'); },
+  };
+  icons.helicopter = (r) => {
+    r(1, 2, 14, 1, '#9fb4c4'); r(8, 3, 1, 3, '#333'); r(5, 6, 7, 5, '#c0392b'); r(9, 7, 3, 3, '#8fd3ff');
+    r(1, 7, 4, 2, '#c0392b'); r(1, 5, 1, 4, '#c0392b'); r(6, 11, 1, 2, '#222'); r(10, 11, 1, 2, '#222'); r(4, 13, 10, 1, '#222');
+  };
+  icons.car = (r) => {
+    r(4, 4, 8, 4, '#dcb42c'); r(5, 5, 6, 2, '#8fd3ff'); r(1, 8, 14, 3, '#dcb42c'); r(3, 11, 3, 3, '#222'); r(10, 11, 3, 3, '#222');
+  };
+  icons.plane = (r) => {
+    r(7, 1, 2, 14, '#e8e8e8'); r(1, 6, 14, 3, '#c0392b'); r(5, 12, 6, 2, '#c0392b'); r(5, 1, 6, 1, '#333');
+  };
+  // Machine, generator and device faces: a metal casing with a symbol.
+  const faces = {
+    m_crush: (r) => { for (let i = 0; i < 4; i++) { r(4 + i * 2, 4 + i, 2, 3, '#222'); r(10 - i * 2, 8 + i, 2, 2, '#222'); } },
+    m_fire: (r) => { r(4, 7, 8, 6, '#222'); r(5, 9, 6, 4, '#ff7a20'); r(7, 7, 2, 3, '#ffd040'); },
+    m_press: (r) => { r(6, 2, 4, 5, '#222'); r(3, 7, 10, 2, '#222'); r(3, 12, 10, 2, '#222'); },
+    m_wire: (r) => { r(3, 5, 5, 6, '#222'); r(8, 7, 7, 2, '#d9833f'); },
+    m_cut: (r) => { r(4, 4, 8, 8, metal); r(6, 6, 4, 4, '#555'); for (const [x, y] of [[7, 2], [7, 12], [2, 7], [12, 7]]) r(x, y, 2, 2, metal); },
+    m_mix: (r) => { r(3, 6, 10, 7, '#222'); r(7, 2, 2, 9, metal); r(5, 10, 6, 1, metal); },
+    m_loom: (r) => { for (const i of [4, 7, 10]) { r(i, 3, 1, 10, '#fff'); r(3, i, 10, 1, '#222'); } },
+    m_asm: (r) => { r(3, 3, 3, 3, '#222'); r(10, 3, 3, 3, '#222'); r(5, 6, 2, 4, metal); r(9, 6, 2, 4, metal); r(4, 10, 8, 3, '#222'); },
+    g_crank: (r) => { r(5, 6, 6, 6, '#222'); r(7, 2, 2, 6, metal); r(8, 2, 5, 2, metal); },
+    g_wheel: (r) => { r(3, 3, 10, 10, '#5a3f1c'); r(7, 1, 2, 14, '#b08a4a'); r(1, 7, 14, 2, '#b08a4a'); r(6, 6, 4, 4, '#222'); },
+    g_engine: (r) => { r(3, 6, 10, 7, '#222'); r(5, 2, 2, 4, metal); r(9, 2, 2, 4, metal); r(5, 9, 6, 2, '#ff7a20'); },
+    d_lamp: (r) => { r(5, 3, 6, 7, '#fff6c0'); r(6, 10, 4, 3, '#666'); },
+    d_fan: (r) => { r(7, 2, 3, 5, '#fff'); r(9, 7, 5, 3, '#fff'); r(6, 9, 3, 5, '#fff'); r(2, 6, 5, 3, '#fff'); r(7, 7, 2, 2, '#222'); },
+    d_pump: (r) => { r(5, 5, 6, 8, '#222'); r(7, 1, 2, 4, '#3a7bd5'); r(1, 10, 4, 2, '#3a7bd5'); },
+    d_drill: (r) => { r(5, 2, 6, 4, '#222'); for (let i = 0; i < 4; i++) r(5 + i * 0.8, 6 + i * 2, 6 - i * 1.6, 2, metal); },
+    d_harvest: (r) => { r(3, 3, 8, 2, metal); r(10, 4, 3, 3, metal); r(6, 5, 2, 9, '#6b4a2a'); },
+    d_spray: (r) => { r(7, 8, 2, 6, metal); r(5, 6, 6, 2, metal); for (const [x, y] of [[2, 3], [5, 1], [9, 1], [12, 3], [7, 3]]) r(x, y, 2, 2, '#3a9bf5'); },
+  };
+  for (const def of Object.values(BLOCK)) {
+    if (!def.look) continue;
+    const [shape, rgb] = def.look;
+    const running = shape.endsWith('_on');
+    const face = faces[running ? shape.slice(0, -3) : shape];
+    yield [running ? `ind_on_${def.id}` : (def.tiles?.top || def.icon), tile((r) => {
+      if (!face) { icons[shape.replace(/_on$/, '')](r, hex(rgb), rgb); return; }
+      grain(r, rgb, 14); frame(r, '#333'); face(r, hex(rgb));
+      // A green light says it is running.
+      if (running) r(12, 12, 3, 3, '#4dff66'); else r(12, 12, 3, 3, '#552222');
+    })];
+  }
 
   // ---- blocks ----
   yield ['stone_bricks', tile((r) => {

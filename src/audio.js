@@ -451,6 +451,38 @@ class AudioEngine {
     // Trigger ambient phrase every 18 seconds
     this.musicInterval = setInterval(playChordNote, 18000);
   }
+
+  /** A running noise. Call again within half a second to keep it going. */
+  hum(name, { type, freq, cutoff, level, chop }) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    this.hums ||= new Map();
+    let h = this.hums.get(name);
+    if (!h) {
+      const ctx = this.ctx;
+      const osc = ctx.createOscillator(), lfo = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter(), pulse = ctx.createGain(), depth = ctx.createGain(), gain = ctx.createGain();
+      filter.type = 'lowpass';
+      gain.gain.value = 0;
+      lfo.connect(depth);
+      depth.connect(pulse.gain); // the chop: rotor blades, engine strokes
+      osc.connect(filter); filter.connect(pulse); pulse.connect(gain); gain.connect(this.sfxGain);
+      osc.start(); lfo.start();
+      h = { osc, lfo, filter, pulse, depth, gain };
+      this.hums.set(name, h);
+    }
+    const now = this.ctx.currentTime;
+    h.osc.type = type;
+    h.osc.frequency.setTargetAtTime(freq, now, 0.1);
+    h.filter.frequency.setTargetAtTime(cutoff, now, 0.1);
+    h.lfo.frequency.setTargetAtTime(chop || 0.001, now, 0.1);
+    h.pulse.gain.value = chop ? 0.55 : 1;
+    h.depth.gain.value = chop ? 0.45 : 0;
+    const g = h.gain.gain;
+    if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(now);
+    else { g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); }
+    g.setTargetAtTime(level, now, 0.08);
+    g.setTargetAtTime(0, now + 0.5, 0.1);
+  }
 }
 
 export const audio = new AudioEngine();

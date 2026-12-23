@@ -8,9 +8,10 @@
 // only, never meshing/rendering) so height/collision checks agree with what
 // clients generate from the same seed.
 import { World, CHUNK_SIZE, CHUNK_HEIGHT, WORLD_SEED, ARENA_BX, ARENA_BZ } from '../src/world.js';
-import { BLOCK, getBlock, isSolid, isWater, blocksMob, MOB_TYPES } from '../src/blocks.js';
+import { BLOCK, getBlock, isSolid, isWater, blocksMob, MOB_TYPES, PARKED_BASE } from '../src/blocks.js';
 import { cleanSignLines } from '../src/signText.js';
 import { Sim } from '../src/sim.js';
+import { isContainer, lostContainer } from '../src/industry.js';
 import { sanitizeInventory, sanitizeStack, swapStack } from '../src/inventory.js';
 import { canFeed, feed, stepBreeding, GROW_SECONDS, MAX_KEPT_ANIMALS } from '../src/animals.js';
 import { Persistence } from './persistence.js';
@@ -84,6 +85,13 @@ export class GameRoom {
     this.inventories = new Map();
     // Doors, redstone, crops, TNT and falling-off-support, run here for everyone.
     this.sim = new Sim({
+      getSlots: (x, y, z) => this.chests.get(`${x},${y},${z}`)?.slice() || new Array(CHEST_SLOTS).fill(null),
+      setSlots: (x, y, z, slots) => {
+        const key = `${x},${y},${z}`;
+        if (!this.chests.has(key) && this.chests.size >= MAX_CHESTS) return;
+        this.setChest(key, slots);
+        for (const [client, p] of this.players) if (p.chest === key) this.send(client, { type: 'chestData', x, y, z, slots });
+      },
       getBlock: (x, y, z) => this.blockAt(x, y, z),
       setBlock: (x, y, z, id) => {
         if (!this.persistence.recordEdit(x, y, z, id, CHUNK_SIZE)) return false;
@@ -342,7 +350,7 @@ export class GameRoom {
   flushSim(ws = null) {
     const { changes, drops, explosions } = this.sim.flush();
     for (const [x, y, z, id, old] of changes) {
-      if (old === BLOCK.CHEST.id && id !== BLOCK.CHEST.id) this.spillChest(x, y, z, ws);
+      if (lostContainer(old, id)) this.spillChest(x, y, z, ws);
       this.forgetSign(x, y, z, old);
     }
     if (changes.length) this.broadcast({ type: 'blocks', changes: changes.map((c) => c.slice(0, 4)) });
@@ -394,7 +402,7 @@ export class GameRoom {
     const pos = this.reachable(me, msg);
     const slot = msg.slot;
     const key = pos && pos.join(',');
-    const ok = pos && Number.isInteger(slot) && slot >= 0 && slot < CHEST_SLOTS && this.blockAt(...pos) === BLOCK.CHEST.id
+    const ok = pos && Number.isInteger(slot) && slot >= 0 && slot < CHEST_SLOTS && isContainer(this.blockAt(...pos))
       && (this.chests.has(key) || this.chests.size < MAX_CHESTS);
     if (!ok) { this.send(ws, { type: 'chestSwapped', held: item, slots: null }); return; } // hand it straight back
     const slots = this.chests.get(key) || new Array(CHEST_SLOTS).fill(null);
@@ -750,7 +758,9 @@ export class GameRoom {
       const pitch = num(msg.pitch, -1e4, 1e4);
       if (x === null || y === null || z === null || yaw === null || pitch === null) return;
       me.x = x; me.y = y; me.z = z; me.yaw = yaw; me.pitch = pitch;
-      this.broadcast({ type: 'playerUpdate', id: me.id, x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: me.pitch }, ws);
+      // What they are driving, so that others see it: only a known vehicle name.
+      const ride = typeof msg.ride === 'string' && Object.hasOwn(PARKED_BASE, msg.ride) ? msg.ride : null;
+      this.broadcast({ type: 'playerUpdate', id: me.id, x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: me.pitch, ride }, ws);
       return;
     }
 
@@ -769,7 +779,7 @@ export class GameRoom {
       world.setBlockAt(wx, wy, wz, blockId);
       this.broadcast({ type: 'blockChange', x: wx, y: wy, z: wz, blockId, by: me.id }); // echoed to sender too - it reconciles
       if (before !== blockId) {
-        if (before === BLOCK.CHEST.id) this.spillChest(wx, wy, wz, ws);
+        if (lostContainer(before, blockId)) this.spillChest(wx, wy, wz, ws);
         this.forgetSign(wx, wy, wz, before);
         this.sim.afterChange(wx, wy, wz, before);
         this.flushSim(ws);
@@ -797,7 +807,7 @@ export class GameRoom {
 
     if (msg.type === 'chestOpen') {
       const pos = this.reachable(me, msg);
-      if (!pos || this.blockAt(...pos) !== BLOCK.CHEST.id) return;
+      if (!pos || !isContainer(this.blockAt(...pos))) return;
       me.chest = pos.join(',');
       const [x, y, z] = pos;
       this.send(ws, { type: 'chestData', x, y, z, slots: this.chests.get(me.chest) || new Array(CHEST_SLOTS).fill(null) });

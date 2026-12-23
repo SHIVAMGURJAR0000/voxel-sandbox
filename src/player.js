@@ -163,7 +163,10 @@ export class Player {
     // Too hungry to run.
     this.sprinting = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && !(this.survival && this.hunger <= 6);
     const sprint = this.sprinting ? this.sprintMultiplier : 1.0;
-    const speed = this.flying ? this.flySpeed : (this.inWater ? this.walkSpeed * 0.6 * sprint : this.walkSpeed * sprint);
+    // A road underfoot makes the same legs go further.
+    const under = this.world.getBlockAt(Math.floor(this.position.x), Math.floor(this.position.y - 0.1), Math.floor(this.position.z));
+    const boost = under === BLOCK.ROAD.id ? 1.3 : 1;
+    const speed = this.flying ? this.flySpeed : (this.inWater ? this.walkSpeed * 0.6 * sprint : this.walkSpeed * sprint * boost);
 
     // Use e.code-style keys for movement (set by main.js).
     const f = this._fwd; this.forwardVector(f);
@@ -221,6 +224,15 @@ export class Player {
     }
   }
 
+  /** Camera at eye level, looking where the player looks. */
+  syncCamera() {
+    const pos = this.position;
+    this.camera.position.set(pos.x, pos.y + this.eyeHeight + this._headBobAmount, pos.z);
+    // YXZ order: yaw (Y) first, then pitch (X), roll (Z) stays 0
+    this._cameraEuler.set(this.pitch, this.yaw, 0, 'YXZ');
+    this.camera.quaternion.setFromEuler(this._cameraEuler);
+  }
+
   // In a ladder cell: walk towards it (or hold jump) to climb, Shift to hold on.
   _climbLadder(keys) {
     const p = this.position;
@@ -270,6 +282,16 @@ export class Player {
     pos.set(x, y, z);
     this.lastY = y;
     this.fallDistance = 0;
+  }
+
+  _overFan() {
+    const x = Math.floor(this.position.x), z = Math.floor(this.position.z);
+    for (let i = 0; i <= 5; i++) {
+      const id = this.world.getBlockAt(x, Math.floor(this.position.y) - i, z);
+      if (id === BLOCK.FAN_ON.id) return true;
+      if (i > 0 && id !== BLOCK.AIR.id) return false;
+    }
+    return false;
   }
 
   // Moving costs food; a full stomach heals you, an empty one hurts.
@@ -346,6 +368,14 @@ export class Player {
       this.fireDamageTimer = 0;
     }
 
+    // A running fan blows upward: stand over it and it lifts you.
+    if (!this.flying && this._overFan()) {
+      vel.y = Math.min(6, vel.y + 40 * dt);
+      this.fallDistance = 0;
+      this.lastY = pos.y;
+      this.onGround = false;
+    }
+
     // Axis-aligned movement to allow wall sliding.
     if (vel.x !== 0) this._moveHorizontal(pos.x + vel.x * dt, pos.z);
     if (vel.z !== 0) this._moveHorizontal(pos.x, pos.z + vel.z * dt);
@@ -398,16 +428,7 @@ export class Player {
       }
     }
 
-    // Update camera: position at eye level, rotation via Euler → quaternion
-    this.camera.position.set(
-      pos.x,
-      pos.y + this.eyeHeight + this._headBobAmount,
-      pos.z
-    );
-
-    // Use YXZ order: yaw (Y) first, then pitch (X), roll (Z) stays 0
-    this._cameraEuler.set(this.pitch, this.yaw, 0, 'YXZ');
-    this.camera.quaternion.setFromEuler(this._cameraEuler);
+    this.syncCamera();
 
     // Velocity-based head bob
     if (this.onGround && hSpeed > 0.1) {

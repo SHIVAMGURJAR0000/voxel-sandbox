@@ -111,8 +111,8 @@ export class NetClient {
     this._send(msg);
   }
 
-  sendPlayerState(x, y, z, yaw, pitch) {
-    this._send({ type: 'playerState', x, y, z, yaw, pitch });
+  sendPlayerState(x, y, z, yaw, pitch, ride = null) {
+    this._send({ type: 'playerState', x, y, z, yaw, pitch, ride });
   }
 
   sendBlockChange(x, y, z, blockId) {

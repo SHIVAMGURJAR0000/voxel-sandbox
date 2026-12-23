@@ -18,7 +18,7 @@
 // as the old getBlockAt() behaviour). Layout: index(lx, y, lz) =
 // (y * PAD_W + (lz + 1)) * PAD_W + (lx + 1), for lx/lz in [-1, 16].
 import { BLOCK, getBlock, isSolid, isTransparent, shapeBoxes, DIRS, FLOW_BASE, FALLING_WATER } from './blocks.js';
-import { CHUNK_SIZE, CHUNK_HEIGHT } from './chunkConsts.js';
+import { CHUNK_SIZE, CHUNK_HEIGHT, BLOCK_ID_LIMIT } from './chunkConsts.js';
 
 export const PAD_W = CHUNK_SIZE + 2;
 export const PADDED_SIZE = PAD_W * CHUNK_HEIGHT * PAD_W;
@@ -27,17 +27,17 @@ export function padIndex(lx, y, lz) {
 }
 
 // ---- Lookup tables (built once from the original predicate functions) ----
-const SOLID = new Uint8Array(256);      // casts ambient occlusion: full solid cubes
-const TRANSPARENT = new Uint8Array(256);
-const CUTOUT = new Uint8Array(256);
-const SHAPE = new Array(256).fill(null); // boxes for blocks that are not full cubes
-const FITTED = new Uint8Array(256);      // fences and panes: shape depends on neighbours
-const CROSS = new Uint8Array(256);       // two crossed planes (crops)
-const WIRE = new Uint8Array(256);        // redstone dust, shaped by its neighbours
-const AXIS = new Uint8Array(256);        // repeaters only take wire on their two ends
-const CONNECTS = new Uint8Array(256);    // what a wire reaches out to
-const EMIT = new Uint8Array(256);        // block light given off, 0-15
-for (let id = 0; id < 256; id++) {
+const SOLID = new Uint8Array(BLOCK_ID_LIMIT);      // casts ambient occlusion: full solid cubes
+const TRANSPARENT = new Uint8Array(BLOCK_ID_LIMIT);
+const CUTOUT = new Uint8Array(BLOCK_ID_LIMIT);
+const SHAPE = new Array(BLOCK_ID_LIMIT).fill(null); // boxes for blocks that are not full cubes
+const FITTED = new Uint8Array(BLOCK_ID_LIMIT);      // fences and panes: shape depends on neighbours
+const CROSS = new Uint8Array(BLOCK_ID_LIMIT);       // two crossed planes (crops)
+const WIRE = new Uint8Array(BLOCK_ID_LIMIT);        // redstone dust, shaped by its neighbours
+const AXIS = new Uint8Array(BLOCK_ID_LIMIT);        // repeaters only take wire on their two ends
+const CONNECTS = new Uint8Array(BLOCK_ID_LIMIT);    // what a wire reaches out to
+const EMIT = new Uint8Array(BLOCK_ID_LIMIT);        // block light given off, 0-15
+for (let id = 0; id < BLOCK_ID_LIMIT; id++) {
   const def = getBlock(id);
   SHAPE[id] = def?.shape || null;
   FITTED[id] = def?.connects ? 1 : 0;
@@ -52,7 +52,7 @@ for (let id = 0; id < 256; id++) {
 for (const b of [BLOCK.LEAVES, BLOCK.PLACED_LEAVES, BLOCK.RED_FLOWER, BLOCK.YELLOW_FLOWER, BLOCK.TALL_GRASS, BLOCK.FIRE]) {
   CUTOUT[b.id] = 1;
 }
-for (let id = 0; id < 256; id++) if (CROSS[id]) CUTOUT[id] = 1;
+for (let id = 0; id < BLOCK_ID_LIMIT; id++) if (CROSS[id]) CUTOUT[id] = 1;
 
 /** True when a block lights its surroundings (the world checks before sending neighbours). */
 export function emitsLight(id) { return EMIT[id] > 0; }
@@ -240,7 +240,7 @@ class MeshBuf {
 }
 
 export class Mesher {
-  // uvTable: Float32Array(256 * 3 * 4) of [u0, v0, u1, v1] per (blockId, tileKey)
+  // uvTable: Float32Array(BLOCK_ID_LIMIT * 3 * 4) of [u0, v0, u1, v1] per (blockId, tileKey)
   // options.cullWater: skip the faces between two adjacent water blocks. The
   // original behaviour (and the default) draws them, because water counts as
   // "transparent" - but ~96% of all water faces are such hidden internal
@@ -308,7 +308,7 @@ export class Mesher {
     this._box(buf, joined ? WIRE_CENTRE : WIRE_DOT, block, wx, y, wz, get, x, z, glow);
   }
 
-  // vol: Uint8Array(PADDED_SIZE); tint: Float32Array(16*16*3) for this chunk.
+  // vol: Uint16Array(PADDED_SIZE); tint: Float32Array(16*16*3) for this chunk.
   // neighbours: the 3x3 chunks' block arrays when something nearby gives light, else null.
   // Returns { solid, water, cutout } each null or { vCount, pos, uv, col, nrm, light, idx, sphere }.
   mesh(vol, tint, cx, cz, neighbours = null) {

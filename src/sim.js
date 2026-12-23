@@ -9,10 +9,13 @@
 //   isLoaded(x, z) -> false to pause timers there (optional)
 // Everything that happened is collected and read with flush().
 import {
-  BLOCK, BED_BASE, FLOW_BASE, FALLING_WATER, getBlock, getDrops, isSturdy, isSolid, isWater, doorId, DIRS, CROP_BASE,
+  BLOCK, BED_BASE, FLOW_BASE, FALLING_WATER, getBlock, getDrops, isSturdy, isSolid, isWater, isFlowing, doorId, DIRS, CROP_BASE,
   PISTON_DIRS, REDSTONE_WALL_BASE, pistonId, pistonHeadId, repeaterId, isPushable,
 } from './blocks.js';
 import { CHUNK_HEIGHT } from './chunkConsts.js';
+import { stepIndustry, switchedOff, isIndustry, CONTAINER_SLOTS, CRANK_SECONDS } from './industry.js';
+
+const INDUSTRY_TICK = 0.25;
 
 const WIRE_MAX = 2048;       // wires in one connected line
 const BUTTON_SECONDS = 1.2;
@@ -47,23 +50,31 @@ const givesWay = (id) => {
   const b = def(id);
   return !!b && !b.solid && !b.door && !b.openable && !b.sign && !b.ladder;
 };
-const isFlowing = (id) => id >= FLOW_BASE && id <= FALLING_WATER;
 const isGravityBlock = (id) => id === BLOCK.SAND.id || id === BLOCK.GRAVEL.id;
 // What water pours into (and washes away): air and small things that are not solid.
 const floods = (id) => {
   if (id === BLOCK.AIR.id) return true;
   const b = def(id);
-  return !!b && !b.solid && !b.fluid && !b.ladder && !b.sign && !b.door && !b.openable;
+  return !!b && !b.solid && !b.fluid && !b.ladder && !b.sign && !b.door && !b.openable && !b.cable;
 };
 
 export class Sim {
-  constructor({ getBlock: get, setBlock: set, isLoaded = () => true, random = Math.random }) {
+  constructor({ getBlock: get, setBlock: set, isLoaded = () => true, random = Math.random, getSlots, setSlots }) {
+    // What containers hold. The host passes its own store; alone, the rules keep one.
+    const slots = new Map();
+    this.getSlots = getSlots || ((x, y, z) => slots.get(key(x, y, z))?.slice() || new Array(CONTAINER_SLOTS).fill(null));
+    this.setSlots = setSlots || ((x, y, z, list) => { slots.set(key(x, y, z), list.slice()); });
+    this.industry = new Map(); // machines, generators and devices: key -> [x, y, z]
+    this.progress = new Map();
+    this.fuel = new Map();     // coal engines: seconds of burning left
+    this.industryClock = 0;
     this.get = get;
     this.write = set;
     this.isLoaded = isLoaded;
     this.random = random;
     this.crops = new Map();   // key -> [x, y, z]
     this.plates = new Map();  // key -> [x, y, z]
+    this.plateHold = new Map(); // key -> seconds the plate still stays down
     this.timers = new Map();  // key -> { pos, left, kind }
     this.growClock = 0;
     this.jobs = new Map();    // "kind:x,y,z" -> { kind, pos, due }
@@ -99,6 +110,8 @@ export class Sim {
 
   // A block changed here: wake whatever around it may now move or live differently.
   disturb(x, y, z, id, old) {
+    // A pump that was broken or blown up takes its water with it.
+    if (old === BLOCK.PUMP_ON.id && id !== BLOCK.PUMP.id && id !== old) switchedOff(this, [x, y, z], def(old));
     for (const [dx, dy, dz] of [[0, 0, 0], ...NEIGHBOURS]) {
       const nx = x + dx, ny = y + dy, nz = z + dz;
       const n = this.get(nx, ny, nz);
@@ -139,6 +152,8 @@ export class Sim {
   track(x, y, z, id) {
     const k = key(x, y, z);
     const b = def(id);
+    if (isIndustry(id)) this.industry.set(k, [x, y, z]);
+    else { this.industry.delete(k); this.progress.delete(k); this.fuel.delete(k); }
     if (isGravityBlock(id)) this.schedule('fall', x, y, z, FALL_DELAY);
     if (isFlowing(id)) this.schedule('water', x, y, z, WATER_DELAY);
     if (id === BLOCK.DIRT.id) this.schedule('grass', x, y, z, 5 + this.random() * 25);
@@ -150,7 +165,9 @@ export class Sim {
     if (b?.crop && b.crop.stage < 3) this.crops.set(k, [x, y, z]); else this.crops.delete(k);
     if (id === BLOCK.PLATE.id || id === BLOCK.PLATE_ON.id) this.plates.set(k, [x, y, z]); else this.plates.delete(k);
     if (id === BLOCK.BUTTON_ON.id) this.timers.set(k, { pos: [x, y, z], left: BUTTON_SECONDS, kind: 'button' });
-    else if (id === BLOCK.TNT_PRIMED.id) {
+    else if (id === BLOCK.HAND_CRANK_ON.id) {
+      if (!this.timers.has(k)) this.timers.set(k, { pos: [x, y, z], left: CRANK_SECONDS, kind: 'crank' });
+    } else if (id === BLOCK.TNT_PRIMED.id) {
       if (!this.timers.has(k)) this.timers.set(k, { pos: [x, y, z], left: FUSE_SECONDS, kind: 'tnt' });
     } else if (this.timers.get(k)?.kind !== 'part') this.timers.delete(k);
     if (b?.redstoneTorch || b?.repeater || b?.piston) this.recheck.set(k, [x, y, z]);
@@ -246,6 +263,11 @@ export class Sim {
       return true;
     }
     if (b.openable) return this.set(x, y, z, b.toggle);
+    if (b.generator?.type === 'crank') { // wind it up; turning it again restarts the time
+      this.timers.delete(key(x, y, z));
+      if (b.generator.on) this.track(x, y, z, id); else this.set(x, y, z, BLOCK.HAND_CRANK_ON.id);
+      return true;
+    }
     if (b.repeater) { // each click makes it wait longer: 1, 2, 3, 4, 1
       return this.set(x, y, z, repeaterId(b.repeater.facing, (b.repeater.delay % 4) + 1, b.on));
     }
@@ -572,6 +594,8 @@ export class Sim {
       if (t.kind === 'button' && id === BLOCK.BUTTON_ON.id) {
         this.set(x, y, z, BLOCK.BUTTON.id);
         this.updateRedstone(x, y, z);
+      } else if (t.kind === 'crank' && id === BLOCK.HAND_CRANK_ON.id) {
+        this.set(x, y, z, BLOCK.HAND_CRANK.id);
       } else if (t.kind === 'tnt' && id === BLOCK.TNT_PRIMED.id) {
         this.explode(x, y, z);
       } else if (t.kind === 'part') {
@@ -580,6 +604,8 @@ export class Sim {
     }
 
     this.runJobs(dt);
+    this.industryClock += dt;
+    if (this.industryClock >= INDUSTRY_TICK - 1e-6) { stepIndustry(this, this.industryClock); this.industryClock = 0; }
     this.fireClock += dt;
     if (this.fireClock >= FIRE_TICK) { this.fireClock = 0; this.burn(); }
 
@@ -588,7 +614,10 @@ export class Sim {
       for (const [k, [x, y, z]] of this.plates) {
         if (!this.isLoaded(x, z)) continue;
         const id = this.get(x, y, z);
-        const want = stood.has(k) ? BLOCK.PLATE_ON.id : BLOCK.PLATE.id;
+        // It takes a moment to rise, long enough to walk through the door it opened.
+        const held = stood.has(k) ? 1 : (this.plateHold.get(k) || 0) - dt;
+        if (held > 0) this.plateHold.set(k, held); else this.plateHold.delete(k);
+        const want = held > 0 ? BLOCK.PLATE_ON.id : BLOCK.PLATE.id;
         if (id === want || (id !== BLOCK.PLATE.id && id !== BLOCK.PLATE_ON.id)) continue;
         this.set(x, y, z, want);
         this.updateRedstone(x, y, z);

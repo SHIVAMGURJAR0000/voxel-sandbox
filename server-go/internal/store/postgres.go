@@ -117,6 +117,9 @@ func (p *Postgres) migrate(ctx context.Context) error {
 	if _, err := tx.Exec(ctx, schema); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, requestSchema); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 

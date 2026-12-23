@@ -1,7 +1,7 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 #chatInput {
-  position: fixed; left: 16px; bottom: 100px; width: 420px;
+  position: fixed; left: 16px; bottom: 100px; width: 360px;
   padding: 8px 10px; font-size: 14px; font-family: inherit;
   background: rgba(0,0,0,0.6); color: #fff;
   border: 1px solid rgba(255,255,255,0.3); border-radius: 4px;
@@ -18,25 +18,8 @@ canvas { display: block; }
   z-index: 10;
 }
 
-.hud-top-btn {
-  position: absolute; top: 12px; left: 50%;
-  transform: translateX(-50%);
-  background: linear-gradient(180deg, #11aacc 0%, #006688 100%);
-  color: #fff; border: 1px solid rgba(0,255,255,0.4);
-  padding: 8px 20px; font-size: 14px; font-weight: bold;
-  border-radius: 20px; cursor: pointer; pointer-events: auto;
-  box-shadow: 0 0 12px rgba(0,255,255,0.3);
-  transition: transform 0.15s, box-shadow 0.15s, background 0.15s;
-  font-family: 'Segoe UI', Arial, sans-serif;
-}
-.hud-top-btn:hover {
-  background: linear-gradient(180deg, #22ccee 0%, #1188aa 100%);
-  transform: translateX(-50%) scale(1.05);
-  box-shadow: 0 0 18px rgba(0,255,255,0.5);
-}
-
 #aiStatusBar {
-  position: absolute; top: 54px; left: 50%;
+  position: absolute; top: 44px; left: 50%;
   transform: translateX(-50%);
   background: rgba(0, 30, 45, 0.85);
   border: 1px solid rgba(0, 255, 255, 0.4);
@@ -61,28 +44,29 @@ canvas { display: block; }
 }
 #cancelAiBtn:hover { background: rgba(255, 60, 60, 0.6); }
 
-/* In-Game AI Chat Log Container */
+/* Messages float over the game and fade, so nothing stands in the view. */
 #aiChatLogContainer {
-  position: absolute; bottom: 110px; left: 16px;
-  width: 330px; max-height: 180px;
-  background: rgba(10, 20, 30, 0.8);
-  border: 1px solid rgba(0, 255, 255, 0.3);
-  border-radius: 10px; padding: 10px;
-  display: flex; flex-direction: column; gap: 6px;
-  font-family: 'Segoe UI', Arial, sans-serif;
-  color: #fff; pointer-events: auto;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.5);
-  backdrop-filter: blur(4px);
+  position: absolute; bottom: 145px; left: 16px; width: 360px;
+  font-family: 'Segoe UI', Arial, sans-serif; color: #fff;
 }
-#aiChatLogHeader {
-  font-size: 11px; font-weight: bold; color: #00ffff; text-transform: uppercase; letter-spacing: 0.5px;
-  border-bottom: 1px solid rgba(0, 255, 255, 0.2); padding-bottom: 4px;
+#aiChatLog { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.chat-msg { line-height: 1.35; word-wrap: break-word; transition: opacity 0.6s; }
+.chat-msg:nth-last-child(n+4) { display: none; }
+.chat-msg.old { opacity: 0; }
+/* While typing: the recent ones, on a backing so they can be read. */
+#chatToggle {
+  margin-top: 6px; padding: 3px 10px; font: inherit; font-size: 12px; color: #fff; cursor: pointer;
+  background: rgba(0, 0, 0, 0.4); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 12px;
+  pointer-events: auto;
 }
-#aiChatLog {
-  display: flex; flex-direction: column; gap: 6px;
-  overflow-y: auto; max-height: 140px; font-size: 12px;
-}
-.chat-msg { line-height: 1.3; word-wrap: break-word; }
+#chatToggle small { opacity: 0.6; text-transform: uppercase; font-size: 9px; letter-spacing: 0.5px; }
+#chatUnread:not(:empty) { background: #c0392b; border-radius: 8px; padding: 0 6px; }
+#aiChatLogContainer.collapsed #aiChatLog { display: none; }
+#aiChatLogContainer.open { background: rgba(0, 0, 0, 0.6); border-radius: 6px; padding: 8px; }
+/* The whole history while typing, even when collapsed. */
+#aiChatLogContainer.open #aiChatLog { display: flex; max-height: 220px; overflow-y: auto; pointer-events: auto; }
+#aiChatLogContainer.open .chat-msg { opacity: 1; transition: none; }
+#aiChatLogContainer.open .chat-msg:nth-last-child(n) { display: block; flex-shrink: 0; }
 .chat-msg.user { color: #ffe066; }
 .chat-msg.agent { color: #88eeff; }
 .chat-msg.system { color: #aaa; }
@@ -159,6 +143,7 @@ canvas { display: block; }
 #statusBars {
   position: absolute; bottom: 76px; left: 50%;
   transform: translateX(-50%);
+  width: max-content; /* ten hearts stay on one line in a narrow window */
   display: flex; flex-direction: column; align-items: center; gap: 4px;
 }
 
@@ -185,6 +170,50 @@ canvas { display: block; }
   backdrop-filter: blur(4px);
   border: 1px solid rgba(255,255,255,0.1);
 }
+
+#crosshair {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  font-size: 22px; line-height: 1; text-shadow: 0 0 2px #000, 0 0 2px #000; pointer-events: none;
+}
+#goalCard.hidden, #mpPlayersRow.hidden { display: none; }
+
+#compass { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
+.compass-item { display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 14px; background: rgba(0,0,0,0.45); font-size: 13px; }
+.compass-item.hidden { display: none; }
+@media (max-width: 760px) { #compass { left: auto; right: 8px; transform: none; flex-direction: column; align-items: flex-end; } }
+.compass-item .arrow { display: inline-block; font-size: 16px; font-weight: bold; color: #ffe066; }
+#itemName {
+  position: absolute; bottom: 130px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+  font-size: 15px; font-weight: bold; opacity: 0; transition: opacity 0.4s;
+}
+#itemName.show { opacity: 1; }
+
+/* Developer details only on F3. */
+#hud:not(.debug) #targetBlockInfo, #hud:not(.debug) #stats > div:not(#mpPlayersRow),
+#hud:not(.debug) #stats:not(:has(#mpPlayersRow:not(.hidden))) { display: none; }
+
+#goalCard {
+  position: absolute; top: 8px; left: 8px; width: 250px;
+  padding: 8px 12px; border-radius: 8px; background: rgba(0,0,0,0.45);
+  border: 1px solid rgba(255,255,255,0.12); font-size: 12px; line-height: 1.5;
+}
+#hud:has(#mpPlayersRow:not(.hidden)) #goalCard { top: 44px; }
+#hud.debug #goalCard { top: 140px; }
+.goal-count { opacity: 0.65; font-size: 11px; }
+#goalHide { float: right; background: none; border: 0; color: #fff; opacity: 0.6; cursor: pointer; pointer-events: auto; }
+.goal-text { font-size: 14px; font-weight: bold; color: #ffe066; }
+
+.recipe-how {
+  margin-left: auto; flex: none; width: 24px; height: 24px; border-radius: 50%; text-align: center; line-height: 24px;
+  background: rgba(255,255,255,0.14); font-weight: bold; cursor: pointer;
+}
+.recipe-how:hover { background: #ffe066; color: #000; }
+.how-back { align-self: flex-start; flex: none; background: none; border: 0; color: #8fd3ff; cursor: pointer; }
+.how-title { font-weight: bold; font-size: 14px; flex: none; }
+.how-head { margin-top: 8px; color: #ffe066; font-size: 12px; font-weight: bold; flex: none; }
+.how-line { font-size: 12px; line-height: 1.5; flex: none; }
+.how-note { font-size: 11px; opacity: 0.65; flex: none; }
+.how-link { color: #8fd3ff; cursor: pointer; text-decoration: underline; }
 
 #hotbarContainer {
   position: absolute; bottom: 16px; left: 50%;
@@ -237,14 +266,16 @@ canvas { display: block; }
 }
 
 #help {
-  position: absolute; bottom: 90px; left: 50%;
+  position: absolute; bottom: 160px; left: 50%;
   transform: translateX(-50%);
   font-size: 11px; line-height: 1.6;
   background: rgba(0,0,0,0.45); padding: 6px 14px; border-radius: 6px;
   text-align: center;
   backdrop-filter: blur(4px);
   white-space: nowrap;
+  transition: opacity 0.6s;
 }
+#help.old { opacity: 0; }
 
 #underwaterOverlay {
   position: fixed; inset: 0; pointer-events: none;
@@ -628,6 +659,12 @@ canvas { display: block; }
 .recipe { display: flex; gap: 10px; align-items: center; text-align: left; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.05); color: #fff; cursor: pointer; flex: none; }
 .recipe.ready { border-color: #5cb85c; background: rgba(92,184,92,0.18); }
 .recipe.missing { opacity: 0.5; }
+.recipe.process { cursor: default; }
+.machine-status:not(:empty) { margin: 0 0 8px; color: #ffd66b; font-size: 13px; }
+.machine-recipes { margin-bottom: 8px; color: #cfcfcf; font-size: 12px; max-width: 430px; }
+.machine-recipes summary { cursor: pointer; }
+#chestRecipes { white-space: pre-line; max-height: 110px; overflow-y: auto; padding-top: 4px; }
+.machine-recipes:has(#chestRecipes:empty) { display: none; }
 .recipe .block-icon { position: relative; flex: none; }
 .recipe-name { font-size: 13px; font-weight: bold; }
 .recipe-needs { font-size: 11px; color: #c8ccd8; }

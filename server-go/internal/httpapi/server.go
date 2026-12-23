@@ -18,6 +18,7 @@ import (
 	"voxelhub/internal/apperr"
 	"voxelhub/internal/auth"
 	"voxelhub/internal/limit"
+	"voxelhub/internal/requests"
 	"voxelhub/internal/rooms"
 )
 
@@ -36,9 +37,11 @@ var (
 
 // Config configures the HTTP layer.
 type Config struct {
-	ServerSecret   string   // shared secret game servers send with heartbeats
-	AllowedOrigins []string // CORS allow-list; "*" allows any origin (tokens travel in headers, not cookies)
-	TrustProxy     bool     // take the client IP from X-Forwarded-For (only behind your own reverse proxy)
+	ServerSecret   string            // shared secret game servers send with heartbeats
+	AllowedOrigins []string          // CORS allow-list; "*" allows any origin (tokens travel in headers, not cookies)
+	TrustProxy     bool              // take the client IP from X-Forwarded-For (only behind your own reverse proxy)
+	Requests       *requests.Service // feature requests; nil leaves those routes out
+	Admins         []string          // usernames that may answer requests
 }
 
 // Server is the hub API.
@@ -54,6 +57,8 @@ type Server struct {
 	limRefresh  *limit.Limiter // per IP
 	limJoin     *limit.Limiter // per user: also slows brute-forcing private room codes
 	limCreate   *limit.Limiter // per user
+	limRequest  *limit.Limiter // per user: new feature requests
+	limMessage  *limit.Limiter // per user: messages about them
 	now         func() time.Time
 }
 
@@ -66,6 +71,8 @@ func New(cfg Config, acc *accounts.Service, rm *rooms.Manager, signer *auth.Sign
 		limRefresh:  limit.New(60, 20),
 		limJoin:     limit.New(60, 20),
 		limCreate:   limit.New(10, 5),
+		limRequest:  limit.New(2, 5),
+		limMessage:  limit.New(20, 10),
 	}
 }
 
@@ -95,6 +102,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/rooms/{code}/bans/{userId}", s.authed(s.handleUnban))
 
 	mux.HandleFunc("POST /api/servers/heartbeat", s.handleHeartbeat)
+	if s.cfg.Requests != nil {
+		s.requestRoutes(mux)
+	}
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, apperr.New(http.StatusNotFound, "not_found", "Not found."))

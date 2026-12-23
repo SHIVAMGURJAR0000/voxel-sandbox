@@ -16,6 +16,9 @@ type Memory struct {
 	creds   map[string]Credential // userID + "\x00" + kind
 	refresh map[string]*RefreshToken
 	revoked map[string]struct{} // revoked family IDs
+
+	requests map[string]Request   // feature requests, see requests.go
+	messages map[string][]Message // by request ID
 }
 
 var _ Store = (*Memory)(nil)

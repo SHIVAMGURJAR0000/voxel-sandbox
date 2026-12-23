@@ -3,9 +3,9 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { World, CHUNK_SIZE, getAtlasTexture, getTileIndex, getTileCanvas, ARENA_BX, ARENA_BZ, TILE, GrassOverlay, TAJ_SITE, VILLAGE_TARGETS, VILLAGE_SEED } from './world.js';
+import { World, CHUNK_SIZE, getAtlasTexture, getTileIndex, getTileCanvas, ARENA_BX, ARENA_BZ, TILE, GrassOverlay, TAJ_SITE, TAJ_CHUNKS, VILLAGE_TARGETS, VILLAGE_SEED } from './world.js';
 import { Player } from './player.js';
-import { BLOCK, getBlock, getBlockColor, isSolid, selectionBoxes, VILLAGER_PROFESSIONS } from './blocks.js';
+import { BLOCK, getBlock, getBlockColor, isSolid, isWater, selectionBoxes, VILLAGER_PROFESSIONS } from './blocks.js';
 import { DayNight, Clouds } from './sky.js';
 import { MobManager } from './mobs.js';
 import { ParticleSystem } from './particles.js';
@@ -17,8 +17,13 @@ import { storage } from './storage.js';
 import { AIAgent } from './aiAgent.js';
 import { NetClient } from './net.js';
 import { RemotePlayer } from './remotePlayer.js';
+import { Guide } from './guide.js';
+import { Compass } from './compass.js';
+import { Sounds } from './sounds.js';
 import { perfRecord, PERF_ENABLED } from './perf.js';
 import { Creation } from './creation.js';
+import { Video } from './video.js';
+import { Vehicles } from './vehicles.js';
 
 const VIEW_DISTANCE = 6;
 // Fog must be fully opaque by the time a chunk is streamed in/out (at
@@ -191,6 +196,11 @@ class Game {
     this.setupUI();
     this.setupInventoryUI();
     this.creation = new Creation(this);
+    this.vehicles = new Vehicles(this);
+    this.guide = new Guide(this);
+    this.compass = new Compass(this);
+    this.sounds = new Sounds(this);
+    this.video = new Video(this);
     this.items.onPickup = () => this.updateHotbarUI();
   }
 
@@ -349,11 +359,11 @@ class Game {
       this.inventory.deserialize(savedState.inventory);
       this.villagerReputation = savedState.villagerReputation || 0;
     } else {
-      const groundH = this.world.getHeightAt(97, 138);
-      this.player.position.set(97, Math.max(groundH + 2, 20), 138);
+      const start = this.world.findSpawn();
+      this.player.position.set(start.x, start.y + 2, start.z);
       this.player.velocity.set(0, 0, 0);
-      this.player.yaw = 0;
-      this.player.pitch = -0.08;
+      this.player.yaw = 0.1; // towards the Taj Mahal
+      this.player.pitch = 0.18;
     }
     // Both branches above set position directly rather than through
     // spawn()/respawn() (which already do this) - without it, lastY stays
@@ -431,7 +441,16 @@ class Game {
       if (e.code === 'KeyK') {
         this.toggleAiModal();
       }
-      if (e.code === 'KeyR') this.player.toggleFly();
+      if (e.code === 'KeyR' && !this.vehicles.active) this.player.toggleFly();
+      if (e.code === 'KeyV') this.vehicles.toggleView();
+      if (e.code === 'KeyH') this.showHelp();
+      if (e.code === 'KeyM') this.toggleChat();
+      if (e.code === 'KeyG') this.guide.toggle();
+      // F3 (or P, where the browser keeps F3 for itself): position, FPS, target.
+      if (e.code === 'F3' || e.code === 'KeyP') {
+        e.preventDefault();
+        document.getElementById('hud').classList.toggle('debug');
+      }
       if (e.code === 'KeyF') this.toggleFog();
       if (e.code === 'KeyT') this.dayNight.t = 0.49;
       if (e.code === 'Enter' || e.code === 'NumpadEnter') this.openChatInput();
@@ -632,6 +651,14 @@ class Game {
   // Single seam every local block edit (break/place) goes through - mirrors
   // how storage.saveBlockEdit + world.setBlockAt were always paired before
   // multiplayer existed, just branching on where persistence now lives.
+  /** True when somebody put this block here: it is a saved edit, not terrain. */
+  wasPlaced(x, y, z, id) {
+    const [cx, cz] = this.world.worldToChunk(x, z);
+    const edits = (this.multiplayer ? this.pendingEdits : storage.modifiedBlocks).get(`${cx},${cz}`);
+    const local = (v) => ((v % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+    return edits?.get(`${local(x)},${y},${local(z)}`) === id;
+  }
+
   persistBlockEdit(wx, wy, wz, blockId) {
     if (this.multiplayer && this.net) {
       this.net.sendBlockChange(wx, wy, wz, blockId);
@@ -718,6 +745,7 @@ class Game {
         } else {
           rp.setTarget(msg.x, msg.y, msg.z, msg.yaw);
         }
+        rp.setRide(msg.ride);
       },
       onBlockChange: (msg) => this.applyRemoteBlockChange(msg.x, msg.y, msg.z, msg.blockId),
       onChat: (msg) => this.addNetworkChatMessage(msg.username, msg.text),
@@ -823,6 +851,7 @@ class Game {
     // supposed to prevent.
     if (this._playing) return;
     this._playing = true;
+    this.showHelp();
 
     const startScreen = document.getElementById('startScreen');
     // Set by the hub screens (src/hub/screens.js) with a single-use join ticket.
@@ -1150,8 +1179,7 @@ class Game {
     const msgEl = document.createElement('div');
     msgEl.className = `chat-msg ${type}`;
     msgEl.innerHTML = `<b>${sender}:</b> ${text}`;
-    chatLog.appendChild(msgEl);
-    chatLog.scrollTop = chatLog.scrollHeight;
+    this._showMessage(chatLog, msgEl);
   }
 
   // Separate from addChatMessage(): sender/text here come from OTHER
@@ -1167,14 +1195,53 @@ class Game {
     b.textContent = `${sender}: `;
     msgEl.appendChild(b);
     msgEl.appendChild(document.createTextNode(text));
+    this._showMessage(chatLog, msgEl);
+  }
+
+  _showMessage(chatLog, msgEl) {
     chatLog.appendChild(msgEl);
-    chatLog.scrollTop = chatLog.scrollHeight;
+    while (chatLog.childElementCount > 30) chatLog.firstElementChild.remove();
+    setTimeout(() => msgEl.classList.add('old'), 6000);
+    const panel = document.getElementById('aiChatLogContainer');
+    if (panel.classList.contains('open')) chatLog.scrollTop = chatLog.scrollHeight;
+    else if (panel.classList.contains('collapsed')) this._setUnread((this._unread || 0) + 1);
+  }
+
+  _setUnread(n) {
+    this._unread = n;
+    const badge = document.getElementById('chatUnread');
+    if (badge) badge.textContent = n ? String(n) : '';
+  }
+
+  // Collapsed, only the small button stays; the choice is remembered.
+  setChatCollapsed(collapsed) {
+    document.getElementById('aiChatLogContainer').classList.toggle('collapsed', collapsed);
+    document.getElementById('chatArrow').textContent = collapsed ? '▸' : '▾';
+    localStorage.setItem('voxel_chat_collapsed', collapsed ? '1' : '');
+    this._setUnread(0);
+  }
+
+  toggleChat() {
+    this.setChatCollapsed(!document.getElementById('aiChatLogContainer').classList.contains('collapsed'));
+  }
+
+  // The controls list is for the first few seconds; H brings it back.
+  showHelp(seconds = 10) {
+    const help = document.getElementById('help');
+    if (!help) return;
+    help.classList.remove('old');
+    clearTimeout(this._helpTimer);
+    this._helpTimer = setTimeout(() => help.classList.add('old'), seconds * 1000);
   }
 
   openChatInput() {
     const input = document.getElementById('chatInput');
     if (!input) return;
     input.classList.remove('hidden');
+    document.getElementById('aiChatLogContainer')?.classList.add('open');
+    const log = document.getElementById('aiChatLog');
+    if (log) log.scrollTop = log.scrollHeight;
+    this._setUnread(0);
     input.value = '';
     input.focus();
   }
@@ -1183,6 +1250,7 @@ class Game {
     const input = document.getElementById('chatInput');
     if (!input) return;
     input.classList.add('hidden');
+    document.getElementById('aiChatLogContainer')?.classList.remove('open');
     input.blur();
   }
 
@@ -1256,15 +1324,8 @@ class Game {
   setupUI() {
     this.updateHotbarUI();
     this.syncSensitivitySlider();
-
-    // AI Trigger Button on top of HUD
-    const aiTriggerBtn = document.getElementById('aiAgentTriggerBtn');
-    if (aiTriggerBtn) {
-      aiTriggerBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.toggleAiModal();
-      });
-    }
+    this.setChatCollapsed(!!localStorage.getItem('voxel_chat_collapsed'));
+    document.getElementById('chatToggle')?.addEventListener('click', (e) => { e.stopPropagation(); this.toggleChat(); });
 
     const closeAiBtn = document.getElementById('closeAiModalBtn');
     if (closeAiBtn) {
@@ -1348,6 +1409,17 @@ class Game {
       });
     }
 
+    // Things the screens around the game want the player to hear.
+    document.addEventListener('game:notice', (e) => { if (this._playing) this.creation.say(e.detail.text); });
+
+    // "Play now" on the first screen goes straight in, past the start screen.
+    document.addEventListener('solo:play', () => {
+      this._selectedMode = 'survival';
+      if (mpToggle) mpToggle.checked = false;
+      this.beginPlay();
+    });
+    document.getElementById('goalHide')?.addEventListener('click', (e) => { e.stopPropagation(); this.guide.toggle(); });
+
     startBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       this.beginPlay();
@@ -1358,6 +1430,13 @@ class Game {
     });
 
     this.renderer.domElement.addEventListener('click', () => {
+      // Mid-game without the mouse (the browser refuses to re-lock it after
+      // Esc), clicks would be ignored for good: the click takes it back.
+      if (this._playing && !document.pointerLockElement) {
+        const p = this.renderer.domElement.requestPointerLock();
+        if (p && typeof p.catch === 'function') p.catch(() => { this._mouseLookActive = true; });
+        return;
+      }
       this.beginPlay();
     });
 
@@ -1651,6 +1730,20 @@ class Game {
       slot.appendChild(num);
       hotbar.appendChild(slot);
     }
+    this._showHeldName();
+  }
+
+  // Its name appears for a moment when you change what you are holding.
+  _showHeldName() {
+    const held = this.inventory.slots[this.selectedSlot];
+    const now = `${this.selectedSlot}:${held?.id || 0}`;
+    const label = document.getElementById('itemName');
+    if (!label || now === this._heldShown) return;
+    this._heldShown = now;
+    label.textContent = held ? getBlock(held.id)?.name || '' : '';
+    label.classList.toggle('show', !!label.textContent);
+    clearTimeout(this._heldTimer);
+    this._heldTimer = setTimeout(() => label.classList.remove('show'), 2000);
   }
 
   updateStreamedChunks() {
@@ -1673,6 +1766,8 @@ class Game {
       const inArena = chunk.cx >= ARENA_CHUNK_MIN_CX && chunk.cx <= ARENA_CHUNK_MAX_CX &&
                        chunk.cz >= ARENA_CHUNK_MIN_CZ && chunk.cz <= ARENA_CHUNK_MAX_CZ;
       if (inArena) continue; // see ARENA_CHUNK_MIN_CX comment above - never unload the arena
+      if (chunk.cx >= TAJ_CHUNKS.minCX && chunk.cx <= TAJ_CHUNKS.maxCX
+        && chunk.cz >= TAJ_CHUNKS.minCZ && chunk.cz <= TAJ_CHUNKS.maxCZ) continue; // nor the Taj Mahal
       const inVillage = this.villages && this.villages.some((v) => {
         const b = v.chunkBounds;
         return b && chunk.cx >= b.minCX && chunk.cx <= b.maxCX && chunk.cz >= b.minCZ && chunk.cz <= b.maxCZ;
@@ -1707,6 +1802,7 @@ class Game {
 
     if (this.player.isDead && !this._deathScreenShown) {
       this._deathScreenShown = true;
+      if (!this.arcadeMode) this.compass.died();
       this.creation.dropOnDeath();
       if (this.arcadeMode) {
         // Fast-paced deathmatch: report the kill, show a brief non-blocking
@@ -1800,7 +1896,7 @@ class Game {
     }
 
     // Target block info
-    const target = this.player.getTargetBlock();
+    const target = this.vehicles.active ? null : this.player.getTargetBlock();
     const targetNameEl = document.getElementById('targetBlockName');
     if (targetNameEl) {
       if (target) {
@@ -1852,11 +1948,19 @@ class Game {
     // Frozen while dead: the death screen (see updateHud) owns input until
     // Respawn is clicked, so movement/physics just stop rather than letting
     // a "dead" player keep walking/falling under the death screen.
-    if (!this.player.isDead) {
+    // Before Play (the menus are up) nothing may fall, drown or attack.
+    if (this.vehicles.active) {
+      this.player.survival = this.gameMode === 'survival';
+      this.vehicles.update(dt);
+    } else if (this._playing && !this.player.isDead) {
       this.player.survival = this.gameMode === 'survival';
       this.player.applyInput(this.input, dt);
       this.player.update(dt);
+    } else if (!this._playing) {
+      this.player.syncCamera();
     }
+    this.vehicles.updateParked(dt);
+    if (this._playing) { this.guide.update(dt); this.sounds.update(dt); this.compass.update(dt); }
     this.world.update(this._totalTime);
     this.updateStreamedChunks();
     // Measured buildChunkMesh() at ~35-40ms/chunk (16x72x16 with per-vertex
@@ -1892,14 +1996,16 @@ class Game {
       }
     }
 
-    this.mobs.update(dt, this.player, this.dayNight.sun.intensity);
+    if (this._playing) this.mobs.update(dt, this.player, this.dayNight.sun.intensity);
 
     if (this.multiplayer && this.net) {
       for (const rp of this.remotePlayers.values()) rp.update(dt);
       this._netSendTimer += dt;
       if (this._netSendTimer >= 1 / 15) {
         this._netSendTimer = 0;
-        this.net.sendPlayerState(this.player.position.x, this.player.position.y, this.player.position.z, this.player.yaw, this.player.pitch);
+        const ride = this.vehicles.active;
+        this.net.sendPlayerState(this.player.position.x, this.player.position.y, this.player.position.z,
+          ride ? ride.heading : this.player.yaw, this.player.pitch, ride?.type);
       }
     }
 
@@ -1907,9 +2013,10 @@ class Game {
     if (this.player.isSubmerged && Math.random() < 0.25) {
       this.particles.spawnBubbles(this.player.position, 2);
     }
-    this.items.update(dt, this.player.position, this.inventory);
+    if (this._playing) this.items.update(dt, this.player.isDead ? null : this.player.position, this.inventory);
     this.furnace.update(dt);
     this.creation.update(dt);
+    this.video.update(dt);
     if (!document.getElementById('furnaceModal')?.classList.contains('hidden')) {
       this.renderFurnaceModal();
     }
@@ -1923,6 +2030,7 @@ class Game {
     this.updateHeldBlockPose();
 
     this.composer.render();
+    this.video.capture(dt, this.renderer.domElement);
   }
 
   // Melee: left-click swings at whatever's dead ahead (a mob, or in
@@ -2125,6 +2233,13 @@ class Game {
     // the next life.
     if (this.player.isDead) { this._mouseDown = null; return; }
     if (!this._mouseDown) return;
+    // In the seat the only click that does anything is "get out".
+    if (this.vehicles.active) {
+      if (this._mouseDown.button === 2) this.vehicles.exit();
+      this._mouseDown = null;
+      this.breakOverlay.visible = false;
+      return;
+    }
     // A gun equipped always consumes the click - never falls through to
     // melee or mining, matching real shooter feel (you don't accidentally
     // punch/mine while holding a weapon).
@@ -2145,7 +2260,7 @@ class Game {
         this._mouseDown = null;
         const held = this.inventory.getSelectedItem();
         const def = held ? getBlock(held.id) : null;
-        if (def?.isFood) this.creation.eat(def);
+        if (def) this.creation.useHeld(def);
       }
       return;
     }
@@ -2198,11 +2313,12 @@ class Game {
       );
 
       const { x, y, z } = this.breakingBlock;
+      const placed = this.wasPlaced(x, y, z, id); // before the edit below overwrites it
       this.world.setBlockAt(x, y, z, BLOCK.AIR.id);
       this.persistBlockEdit(x, y, z, BLOCK.AIR.id);
       this.creation.brokenEffects(id, pos);
       // Fire has no drop - punching it out just extinguishes it.
-      this.creation.dropBlock(id, pos);
+      this.creation.dropBlock(id, pos, placed);
       this.markAroundDirty(x, z);
       this.creation.afterOwnEdit(x, y, z, id);
       this.breakingBlock = null;
@@ -2212,7 +2328,7 @@ class Game {
   }
 
   updateTargetingVisuals() {
-    const target = this.player.getTargetBlock();
+    const target = this.vehicles.active ? null : this.player.getTargetBlock();
     if (!target) {
       this.outline.visible = false;
       return;
@@ -2231,7 +2347,7 @@ class Game {
   }
 
   updateHeldBlockPose() {
-    this.held.visible = true;
+    this.held.visible = !this.vehicles.active;
     this.held.position.copy(this.camera.position);
     const dir = this._tmpDir;
     this.camera.getWorldDirection(dir);

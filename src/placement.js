@@ -1,6 +1,6 @@
 // What right-clicking with an item does to the world: which cell gets which
 // block, including facing for stairs, doors and torches. Pure logic.
-import { BLOCK, BED_BASE, getBlock, isSturdy, doorId, DIRS, CROP_BASE, collisionBoxes, repeaterId, pistonId, REDSTONE_WALL_BASE } from './blocks.js';
+import { BLOCK, BED_BASE, getBlock, isSturdy, doorId, DIRS, CROP_BASE, collisionBoxes, repeaterId, pistonId, REDSTONE_WALL_BASE, PARKED_BASE, isWater } from './blocks.js';
 
 /** 0 north, 1 east, 2 south, 3 west: the way a player with this yaw looks. */
 export function facingFromYaw(yaw) {
@@ -48,6 +48,16 @@ export function planUse(world, target, itemId, yaw, player, mobs = [], pitch = 0
   if (item.plants) {
     if (blockId !== BLOCK.FARMLAND.id || !onTop || !replaceable(get(x, y + 1, z))) return null;
     return { edits: [[x, y + 1, z, CROP_BASE[item.plants]]], consume: true };
+  }
+  // A vehicle is set down facing the way you look; a boat goes on top of water.
+  if (item.vehicle) {
+    let wy = prevY;
+    while (isWater(get(prevX, wy, prevZ))) wy++;
+    if (!replaceable(get(prevX, wy, prevZ))) return null;
+    if (item.vehicle !== 'boat' && !isSturdy(get(prevX, wy - 1, prevZ))) return null;
+    const id = PARKED_BASE[item.vehicle] + facingFromYaw(yaw);
+    if (hitsPlayer(prevX, wy, prevZ, id)) return null;
+    return { edits: [[prevX, wy, prevZ, id]], consume: true };
   }
   if (item.item) return null;
 

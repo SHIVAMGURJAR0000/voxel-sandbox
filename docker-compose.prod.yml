@@ -36,6 +36,7 @@ services:
       HUB_DATABASE_URL: postgres://voxel:${POSTGRES_PASSWORD}@db:5432/voxel
       HUB_ORIGINS: ${PUBLIC_URL:?set PUBLIC_URL in .env}
       HUB_OFFICIAL: ${HUB_OFFICIAL:-main=Official World=16}
+      HUB_ADMINS: ${HUB_ADMINS:-}   # usernames that may answer feature requests
     # Behind Caddy, the client address comes from the X-Forwarded-For header it appends.
     command: ["-trust-proxy"]
     volumes:

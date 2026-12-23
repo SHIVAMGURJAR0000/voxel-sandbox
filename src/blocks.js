@@ -332,6 +332,8 @@ for (const [key, b] of Object.entries(BLOCK)) {
 // Water: BLOCK.WATER is a source; flowing water is a level 1-7 (distance from
 // the source) or FALLING (fed from above). The world rules add and remove them.
 export const FLOW_BASE = 200;
+// Water that came from somewhere else (not a source block).
+export const isFlowing = (id) => id >= FLOW_BASE && id <= FALLING_WATER;
 export const FALLING_WATER = 207;
 for (let i = 0; i < 8; i++) {
   addBlock(i === 7 ? 'WATER_FALLING' : `WATER_${i + 1}`, {
@@ -420,7 +422,8 @@ for (let f = 0; f < 5; f++) {
 export function isPushable(id) {
   const b = getBlock(id);
   return !!b && b.solid === true && id !== BLOCK.BEDROCK.id && !b.isChest && !b.isFurnace && !b.door && !b.bed
-    && !b.openable && !b.pistonHead && !b.piston?.extended;
+    && !b.openable && !b.pistonHead && !b.piston?.extended
+    && !b.machine && !b.generator && !b.device && !b.tv;
 }
 
 // Things that rest on the block below and fall off when it goes away.
@@ -473,6 +476,118 @@ export function isTransparent(id) {
 
 // O(1) id -> block lookup (was a linear scan that allocated Object.keys()
 // on every call - and this is called per face during meshing).
+// ---- industry ---------------------------------------------------------------
+// Raw materials are processed step by step into parts, and parts into machines,
+// the way it is done outside the game. `look` tells tiles.js what icon to draw.
+function item(key, id, name, shape, color, extra = {}) {
+  return addBlock(key, { id, name, item: true, color, icon: `ind_${key}`, look: [shape, color], ...extra });
+}
+function machineBlock(key, id, name, color, glyph, extra = {}) {
+  const tile = `ind_${key}`;
+  return addBlock(key, cube(id, name, tile, color, { look: [glyph, color], ...extra }));
+}
+// A block with a running and a stopped look, e.g. a fan or a generator.
+function onOff(key, id, name, color, glyph, kind, type, extra = {}) {
+  const off = machineBlock(key, id, name, color, glyph, { [kind]: { type, on: false, base: id }, ...extra });
+  const on = machineBlock(`${key}_ON`, id + 1, name, color, `${glyph}_on`, { [kind]: { type, on: true, base: id }, ...extra });
+  on.tiles = { top: `ind_on_${id + 1}`, side: `ind_on_${id + 1}`, bottom: `ind_on_${id + 1}` };
+  return off;
+}
+
+machineBlock('COPPER_ORE', 256, 'Copper Ore', 0xc87533, 'ore');
+machineBlock('LIMESTONE', 257, 'Limestone', 0xd9d4c1, 'rock');
+machineBlock('ROAD', 258, 'Road', 0x3a3a3d, 'road', { road: true });
+machineBlock('CONCRETE', 259, 'Concrete', 0xb4b4ae, 'rock');
+
+item('IRON_POWDER', 260, 'Iron Powder', 'powder', 0x9a8578);
+item('COPPER_POWDER', 261, 'Copper Powder', 'powder', 0xc87533);
+item('LIME_POWDER', 262, 'Lime Powder', 'powder', 0xe8e4d4);
+item('WOOD_PULP', 263, 'Wood Pulp', 'powder', 0xc9a66b);
+item('FLOUR', 264, 'Flour', 'powder', 0xf4ecd6);
+item('DOUGH', 265, 'Dough', 'ball', 0xe6cf9a);
+item('COKE', 266, 'Coke', 'ball', 0x4a4a55);
+item('PIG_IRON', 267, 'Pig Iron', 'ingot', 0x6e6660);
+item('STEEL_INGOT', 268, 'Steel Ingot', 'ingot', 0x9fb4c4);
+item('COPPER_INGOT', 269, 'Copper Ingot', 'ingot', 0xd9833f);
+item('CEMENT', 270, 'Cement', 'powder', 0x8f8f8a);
+item('SILICON', 271, 'Silicon', 'ingot', 0x55606e);
+item('MAGNET', 272, 'Magnet', 'magnet', 0xc03030);
+item('RUBBER', 273, 'Rubber', 'ball', 0x2b2b2b);
+item('PLASTIC', 274, 'Plastic', 'sheet', 0x4a90d9);
+item('STEEL_SHEET', 275, 'Steel Sheet', 'sheet', 0x9fb4c4);
+item('COPPER_SHEET', 276, 'Copper Sheet', 'sheet', 0xd9833f);
+item('PAPER', 277, 'Paper', 'sheet', 0xf5f2e6);
+item('COPPER_WIRE', 278, 'Copper Wire', 'coil', 0xd9833f);
+item('STEEL_ROD', 279, 'Steel Rod', 'rod', 0x9fb4c4);
+item('GOLD_WIRE', 280, 'Gold Wire', 'coil', 0xf0c93a);
+item('THREAD', 281, 'Thread', 'coil', 0xe8e8e8);
+item('CLOTH', 282, 'Cloth', 'sheet', 0xcbb8e0);
+item('LAMINATION', 283, 'Steel Lamination', 'gear', 0x9fb4c4);
+item('WAFER', 284, 'Silicon Wafer', 'disc', 0x7686a0);
+item('LENS', 285, 'Lens', 'disc', 0xbfe4ff);
+item('STATOR', 286, 'Motor Stator', 'gear', 0xd9833f);
+item('ROTOR', 287, 'Motor Rotor', 'gear', 0x7a8a99);
+item('MOTOR', 288, 'Electric Motor', 'motor', 0x3f6f8f);
+item('CHIP', 289, 'Computer Chip', 'chip', 0x2f6b3a);
+item('BATTERY', 290, 'Battery', 'battery', 0x3a3a3a);
+item('BICYCLE', 291, 'Bicycle', 'bicycle', 0xc0392b, { vehicle: 'bicycle' });
+item('SCOOTER', 292, 'Electric Scooter', 'scooter', 0x2980b9, { vehicle: 'scooter' });
+item('BOAT', 293, 'Boat', 'boat', 0x8a5a2b, { vehicle: 'boat' });
+item('BANDAGE', 294, 'Bandage', 'bandage', 0xf2efe6, { heals: 6 });
+item('MEDICINE', 295, 'Medicine', 'bottle', 0x3fae5a, { heals: 12 });
+item('CAMERA', 296, 'Camera', 'camera', 0x333333, { camera: true });
+item('PHONE', 297, 'Phone', 'phone', 0x222831, { phone: true });
+item('BOOK', 298, 'Book', 'book', 0x8a3b2b);
+item('ROTOR_BLADE', 299, 'Rotor Blade', 'rod', 0x6f8796);
+item('WHEEL', 338, 'Wheel', 'disc', 0x333338);
+item('CAR', 339, 'Electric Car', 'car', 0xdcb42c, { vehicle: 'car' });
+item('PLANE', 360, 'Aeroplane', 'plane', 0xe8e8e8, { vehicle: 'plane' });
+// Parked vehicles: one id per direction they face. vehicleModels.js draws the
+// model over a small pad, and vehicles.js drives it. The helicopter's first
+// parked block is also the one you carry.
+export const PARKED_BASE = { helicopter: 334, bicycle: 340, scooter: 344, boat: 348, car: 352, plane: 356 };
+for (const [type, base] of Object.entries(PARKED_BASE)) {
+  const key = type.toUpperCase();
+  const own = BLOCK[key]; // absent for the helicopter, defined below
+  for (let facing = 0; facing < 4; facing++) {
+    const carried = !own && facing === 0;
+    addBlock(carried ? key : `PARKED_${key}_${facing}`, {
+      id: base + facing, name: own ? own.name : 'Helicopter', solid: true, transparent: true,
+      parked: { type, facing, item: own ? own.id : base },
+      ...(type === 'boat' ? {} : { needsFloor: true }),
+      tiles: { top: `ind_${key}`, side: `ind_${key}`, bottom: `ind_${key}` }, color: own ? own.color : 0xc0392b,
+      shape: [px(2, 0, 2, 14, 1, 14)], collide: [px(0, 0, 0, 16, 16, 16)], select: [px(0, 0, 0, 16, 16, 16)],
+      ...(carried ? { look: ['helicopter', 0xc0392b], vehicle: type } : {}),
+    });
+  }
+}
+
+machineBlock('CRUSHER', 300, 'Crusher', 0x6f6f6f, 'm_crush', { machine: 'crusher' });
+machineBlock('BLAST_FURNACE', 301, 'Blast Furnace', 0x8a4b3a, 'm_fire', { machine: 'blast' });
+machineBlock('PRESS', 302, 'Press', 0x58707f, 'm_press', { machine: 'press' });
+machineBlock('WIRE_DRAWER', 303, 'Wire Drawer', 0x7a5f8a, 'm_wire', { machine: 'drawer' });
+machineBlock('CUTTER', 304, 'Cutter', 0x8a8a4a, 'm_cut', { machine: 'cutter' });
+machineBlock('MIXER', 305, 'Mixer', 0x4a7a5a, 'm_mix', { machine: 'mixer' });
+machineBlock('LOOM', 306, 'Loom', 0x9a6a4a, 'm_loom', { machine: 'loom' });
+machineBlock('ASSEMBLER', 307, 'Assembler', 0x3f5f9f, 'm_asm', { machine: 'assembler' });
+
+addBlock('CABLE', {
+  id: 310, name: 'Power Cable', solid: false, transparent: true, cable: true, needsFloor: true,
+  tiles: { top: 'ind_CABLE', side: 'ind_CABLE', bottom: 'ind_CABLE' }, color: 0xd9833f,
+  look: ['cable', 0xd9833f], shape: [px(0, 0, 0, 16, 2, 16)], select: [px(0, 0, 0, 16, 2, 16)],
+});
+onOff('HAND_CRANK', 311, 'Hand Crank', 0x9a7b4f, 'g_crank', 'generator', 'crank', { interactive: true });
+onOff('WATER_WHEEL', 313, 'Water Wheel', 0x8a6a3a, 'g_wheel', 'generator', 'wheel');
+onOff('COAL_ENGINE', 315, 'Coal Engine', 0x4a4a4a, 'g_engine', 'generator', 'engine');
+onOff('ELECTRIC_LAMP', 320, 'Electric Lamp', 0xd8d0a0, 'd_lamp', 'device', 'lamp');
+onOff('FAN', 322, 'Fan', 0x5f8fbf, 'd_fan', 'device', 'fan');
+onOff('PUMP', 324, 'Water Pump', 0x3a7bd5, 'd_pump', 'device', 'pump');
+onOff('DRILL', 326, 'Mining Drill', 0xbf8f3f, 'd_drill', 'device', 'drill');
+onOff('HARVESTER', 328, 'Harvester', 0x5fbf5f, 'd_harvest', 'device', 'harvester');
+onOff('SPRINKLER', 330, 'Sprinkler', 0x5fbfbf, 'd_spray', 'device', 'sprinkler');
+BLOCK.ELECTRIC_LAMP_ON.light = 15;
+onOff('TV', 332, 'TV Screen', 0x151515, 'tv', 'device', 'tv', { tv: true });
+
 const BLOCK_BY_ID = [];
 for (const k of Object.keys(BLOCK)) BLOCK_BY_ID[BLOCK[k].id] = BLOCK[k];
 export function getBlock(id) {
@@ -552,6 +667,7 @@ export function canonicalId(id) {
   const b = getBlock(id);
   if (!b) return id;
   if (b.stairs !== undefined) return b.stairs;
+  if (b.parked) return b.parked.item;
   if (b.door) return BLOCK.DOOR.id;
   if (b.repeater) return BLOCK.REPEATER.id;
   if (b.redstoneTorch) return BLOCK.REDSTONE_TORCH.id;
@@ -564,6 +680,8 @@ export function canonicalId(id) {
   if (b.openable) return BLOCK.TRAPDOOR.id;
   if (isWater(id)) return BLOCK.WATER.id;
   if (id === BLOCK.PLACED_LEAVES.id) return BLOCK.LEAVES.id;
+  if (b.generator) return b.generator.base;
+  if (b.device) return b.device.base;
   return CANONICAL.get(id) ?? id;
 }
 
@@ -575,7 +693,8 @@ const TIER_NAME = ['', 'wooden', 'stone', 'iron', 'diamond'];
 
 export function harvestTier(id) {
   if (id === BLOCK.DIAMOND.id || id === BLOCK.GOLD.id || id === BLOCK.REDSTONE_ORE.id) return 3;
-  if (id === BLOCK.IRON.id) return 2;
+  if (id === BLOCK.IRON.id || id === BLOCK.COPPER_ORE.id) return 2;
+  if (id === BLOCK.LIMESTONE.id) return 1;
   const b = getBlock(id);
   return b && !b.item && /\b(Stone|Cobble|Sandstone|Bricks?|Furnace|Ore)\b/.test(b.name) ? 1 : 0;
 }

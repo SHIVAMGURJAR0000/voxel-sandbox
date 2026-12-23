@@ -142,6 +142,20 @@ export async function saveProfile(displayName, skinColor) {
   return currentUser;
 }
 
+// ---- feature requests ----
+const request = (id, tail = '') => `/api/requests/${encodeURIComponent(id)}${tail}`;
+const manage = (id, tail) => `/api/admin/requests/${encodeURIComponent(id)}${tail}`;
+export const myRequests = () => authed('GET', '/api/requests');
+export const unreadRequests = () => authed('GET', '/api/requests/unread');
+export const createRequest = (title, details) => authed('POST', '/api/requests', { title, details });
+export const getRequest = (id) => authed('GET', request(id));
+export const sayRequest = (id, text) => authed('POST', request(id, '/messages'), { text });
+export const acceptRequest = (id, price) => authed('POST', request(id, '/accept'), { price });
+export const declineRequest = (id) => authed('POST', request(id, '/decline'), {});
+export const adminRequests = () => authed('GET', '/api/admin/requests');
+export const quoteRequest = (id, text, price) => authed('POST', manage(id, '/quote'), { text, price });
+export const setRequestStatus = (id, status) => authed('POST', manage(id, '/status'), { status });
+
 // ---- rooms ----
 export const listRooms = async () => (await authed('GET', '/api/rooms')).rooms;
 export const getRoom = (code) => authed('GET', `/api/rooms/${encodeURIComponent(code)}`);
