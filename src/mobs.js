@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { CHUNK_SIZE, VIEW_DISTANCE } from './chunkConsts.js';
 import { clearSight } from './raycast.js';
 import { BLOCK, blocksMob, isWater, MOB_TYPES, VILLAGER_PROFESSIONS } from './blocks.js';
 import { audio } from './audio.js';
 import { stepBreeding, MAX_KEPT_ANIMALS } from './animals.js';
+import { petStep, PET_DAMAGE, PET_BITE_SECONDS } from './pets.js';
 
 const MOB_GRAVITY = -28;
 const HURT_FLASH_DURATION = 0.25;
@@ -14,7 +16,7 @@ function makeBoxGeo(w, h, d) {
 // Weighted type pick: hostile types only ever come up at night, and even
 // then compete with passives rather than replacing them outright - a night
 // that's ALL wraiths would feel like a spawner, not a biome. This is the
-// "danger at night" loop real Minecraft has that a purely decorative
+// "danger at night" loop a survival game needs that a purely decorative
 // mob population (what this file had before) can't provide.
 function pickMobType(sunIntensity) {
   const isNight = sunIntensity < 0.25;
@@ -69,7 +71,53 @@ export class Mob {
     this.build();
   }
 
+  // A dog that has been given meat: it wears a collar, and sits when told.
+  setTame(mine, sitting) {
+    this.tamed = true;
+    this.mine = mine;
+    this.sitting = sitting;
+    if (this.collar) this.collar.visible = true;
+    if (!this.haunch) return;
+    this.haunch.rotation.x = sitting ? -0.55 : 0; // the whole body tips back
+    this.haunch.position.y = sitting ? -0.12 : 0;
+  }
+
+  buildDog() {
+    const c = this.def.colors;
+    const grp = new THREE.Group();
+    const mats = {};
+    const mat = (color) => (mats[color] ||= new THREE.MeshLambertMaterial({ color }));
+    const box = (parent, w, h, d, x, y, z, color) => {
+      const m = new THREE.Mesh(makeBoxGeo(w, h, d), mat(color));
+      m.position.set(x, y, z);
+      m.castShadow = m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const haunch = new THREE.Group(); // everything but the legs, so it can sit
+    grp.add(haunch);
+    const body = box(haunch, 0.42, 0.38, 0.82, 0, 0.6, 0, c.body);
+    const head = box(haunch, 0.4, 0.36, 0.34, 0, 0.86, 0.48, c.head);
+    box(haunch, 0.2, 0.17, 0.2, 0, 0.79, 0.73, c.head);                 // muzzle
+    box(haunch, 0.09, 0.07, 0.04, 0, 0.85, 0.84, 0x1a1a1a);             // nose
+    for (const x of [-0.1, 0.1]) box(haunch, 0.06, 0.06, 0.04, x, 0.93, 0.66, 0x1a1a1a);
+    for (const x of [-0.17, 0.17]) box(haunch, 0.1, 0.2, 0.1, x, 1.07, 0.42, c.ear);
+    const tail = box(haunch, 0.1, 0.1, 0.34, 0, 0.82, -0.5, c.ear);
+    tail.rotation.x = 0.7;
+    this.collar = box(haunch, 0.45, 0.09, 0.36, 0, 0.69, 0.42, 0xd63031);
+    this.collar.visible = false;
+    const legs = [[0.14, 0.3], [-0.14, 0.3], [0.14, -0.3], [-0.14, -0.3]].map(([x, z]) => {
+      const leg = new THREE.Group();
+      leg.position.set(x, 0.42, z);
+      box(leg, 0.13, 0.42, 0.13, 0, -0.21, 0, c.leg);
+      grp.add(leg);
+      return leg;
+    });
+    Object.assign(this, { group: grp, body, head, haunch, tail, leg1: legs[0], leg2: legs[1], leg3: legs[2], leg4: legs[3] });
+  }
+
   build() {
+    if (this.def.pet) { this.buildDog(); return; }
     const c = this.def.colors;
     const grp = new THREE.Group();
     const isWraith = this.def.id === 'wraith';
@@ -216,7 +264,7 @@ export class Mob {
   // mobs, to flee in that direction for a moment - hostile mobs don't
   // flee, they keep pressing the attack.
   takeDamage(amount, fromPos) {
-    if (this.dead || this.networked) return;
+    if (this.dead || this.networked || this.tamed) return; // your dog cannot be hurt
     this.health = Math.max(0, this.health - amount);
     this.hurtFlashT = HURT_FLASH_DURATION;
     if (fromPos) {
@@ -283,7 +331,9 @@ export class Mob {
     const distToPlayer = playerPos ? pos.distanceTo(playerPos) : Infinity;
     const isChasing = this.def.hostile && playerPos && distToPlayer < this.def.aggroRange;
 
-    if (isChasing) {
+    if (this.tamed) {
+      this.followOwner(dt, world, player);
+    } else if (isChasing) {
       const dir = new THREE.Vector3(playerPos.x - pos.x, 0, playerPos.z - pos.z);
       if (dir.lengthSq() > 0.0001) dir.normalize();
       const speed = this.def.chaseSpeed || 2.0;
@@ -366,6 +416,23 @@ export class Mob {
     this.group.position.copy(this.position);
   }
 
+  followOwner(dt, world, player) {
+    const step = petStep(this.position, player.position, this.foes || [], this.sitting);
+    if (step.jumpTo && player.onGround && !this.collidesAt(world, step.jumpTo.x, step.jumpTo.y, step.jumpTo.z)) {
+      this.position.set(step.jumpTo.x, step.jumpTo.y, step.jumpTo.z);
+      this.velocity.set(0, 0, 0);
+    }
+    this.velocity.x = step.vx;
+    this.velocity.z = step.vz;
+    if (step.vx || step.vz) this.group.rotation.y = Math.atan2(step.vx, step.vz);
+    this.attackCooldownT = Math.max(0, this.attackCooldownT - dt);
+    if (step.foe && this.attackCooldownT <= 0) {
+      this.attackCooldownT = PET_BITE_SECONDS;
+      step.foe.mob.takeDamage(PET_DAMAGE, this.position);
+      audio.playMobSound('dog');
+    }
+  }
+
   // Smoothly interpolates toward the last server-reported position/yaw
   // instead of running local AI - mirrors RemotePlayer's approach so every
   // client sees the same shared animal in the same place.
@@ -431,6 +498,8 @@ export class Mob {
   }
 }
 
+const isLoaded = (world, p) => !!world.getChunk(Math.floor(p.x / CHUNK_SIZE), Math.floor(p.z / CHUNK_SIZE));
+
 export class MobManager {
   constructor(scene, world) {
     this.scene = scene;
@@ -473,6 +542,21 @@ export class MobManager {
 
   netGrow(id) {
     this.netMobs.get(id)?.setBaby(false);
+  }
+
+  savedPets() {
+    return this.mobs.filter((m) => m.mine && !m.dead).map((m) => ({
+      x: m.position.x, y: m.position.y, z: m.position.z, sitting: !!m.sitting,
+    }));
+  }
+
+  spawnDog(x, y, z, tamed = false, sitting = false) {
+    const mob = new Mob('DOG', new THREE.Vector3(x, y, z));
+    mob.kept = true;
+    if (tamed) mob.setTame(true, sitting);
+    this.scene.add(mob.group);
+    this.mobs.push(mob);
+    return mob;
   }
 
   netSpawn(id, type, x, y, z, yaw = 0, baby = false) {
@@ -551,7 +635,7 @@ export class MobManager {
     let bestDist = Infinity;
     for (const m of this.mobs) {
       if (m.dead) continue;
-      if (filter && !filter(m)) continue;
+      if (filter ? !filter(m) : m.tamed) continue; // a swing goes past your own dog
       const center = this._tmpVec.set(m.position.x, m.position.y + 0.9, m.position.z);
       const toCenter = center.clone().sub(origin);
       const proj = toCenter.dot(dir);
@@ -585,8 +669,17 @@ export class MobManager {
       this.spawnOne(playerPos, sunIntensity);
       this.spawnTimer = 2 + Math.random() * 4;
     }
+    const foes = this.mobs.filter((m) => m.def.hostile && !m.dead)
+      .map((mob) => ({ x: mob.position.x, y: mob.position.y, z: mob.position.z, mob }));
     for (let i = this.mobs.length - 1; i >= 0; i--) {
       const m = this.mobs[i];
+      // Where the world is not loaded nothing would hold a dog up: one that was
+      // told to sit waits, one that follows comes to you.
+      if (m.tamed && !isLoaded(this.world, m.position)) {
+        if (!m.sitting && player.onGround) m.position.set(player.position.x + 1, player.position.y, player.position.z + 1);
+        continue;
+      }
+      m.foes = foes;
       m.update(dt, this.world, player);
 
       if (m.dead) {
@@ -613,9 +706,9 @@ export class MobManager {
 
       const dx = m.position.x - playerPos.x;
       const dz = m.position.z - playerPos.z;
-      // Must despawn beyond the fog's far distance (VIEW_DISTANCE * CHUNK_SIZE
-      // = 96 in main.js) or mobs visibly vanish mid-fog instead of fading out.
-      if (dx * dx + dz * dz > 100 * 100) {
+      // Beyond the far end of the fog, or mobs visibly vanish instead of fading out.
+      const gone = VIEW_DISTANCE * CHUNK_SIZE + 4;
+      if (dx * dx + dz * dz > gone * gone) {
         this.scene.remove(m.group);
         m.dispose();
         this.mobs.splice(i, 1);

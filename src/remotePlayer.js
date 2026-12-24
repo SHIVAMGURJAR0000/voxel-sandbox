@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildVehicle } from './vehicleModels.js';
+import { buildAvatar, poseAvatar, disposeModel } from './avatar.js';
 
 function colorForId(id) {
   // Deterministic distinct-ish hue per player id so multiple remote players
@@ -51,29 +52,12 @@ export class RemotePlayer {
 
     // Hub players wear the colour they picked at onboarding; everyone else gets a stable colour from their id.
     const skin = /^#[0-9a-f]{6}$/i.test(skinHex || '') ? new THREE.Color(skinHex) : colorForId(id);
-    const bodyMat = new THREE.MeshLambertMaterial({ color: skin });
-    const limbMat = new THREE.MeshLambertMaterial({ color: skin.clone().multiplyScalar(0.8) });
-    const headMat = new THREE.MeshLambertMaterial({ color: 0xe8b98a });
-
-    const legGeo = new THREE.BoxGeometry(0.22, 0.8, 0.22);
-    const leg1 = new THREE.Mesh(legGeo, limbMat); leg1.position.set(0.14, 0.4, 0);
-    const leg2 = new THREE.Mesh(legGeo, limbMat); leg2.position.set(-0.14, 0.4, 0);
-    this.group.add(leg1, leg2);
-
-    const torsoGeo = new THREE.BoxGeometry(0.5, 0.7, 0.3);
-    const torso = new THREE.Mesh(torsoGeo, bodyMat);
-    torso.position.set(0, 1.15, 0);
-    this.group.add(torso);
-
-    const armGeo = new THREE.BoxGeometry(0.2, 0.7, 0.2);
-    const arm1 = new THREE.Mesh(armGeo, bodyMat); arm1.position.set(0.35, 1.15, 0);
-    const arm2 = new THREE.Mesh(armGeo, bodyMat); arm2.position.set(-0.35, 1.15, 0);
-    this.group.add(arm1, arm2);
-
-    const headGeo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
-    const head = new THREE.Mesh(headGeo, headMat);
-    head.position.set(0, 1.75, -0.05);
-    this.group.add(head);
+    this.avatar = buildAvatar(skin);
+    this.group.add(this.avatar.group);
+    this.pitch = 0;
+    this.held = 0;
+    this.swinging = false;
+    this._swingLeft = 0;
 
     this.nameTag = makeNameTag(username);
     this.group.add(this.nameTag); // sprite - traverse below leaves it alone (not a Mesh)
@@ -86,13 +70,15 @@ export class RemotePlayer {
   }
 
   /** Shows them in a vehicle (with the model's own seated rider), or on foot. */
-  setRide(type) {
-    if ((type || null) === (this.ride || null)) return;
+  setRide(type, paint = null) {
+    const look = type ? `${type}:${paint ?? ''}` : null;
+    if (look === (this.look || null)) return;
+    this.look = look;
     this.ride = type || null;
     this._dropVehicle();
     for (const part of this.group.children) if (part !== this.nameTag) part.visible = !this.ride;
     if (!this.ride) return;
-    this.vehicle = buildVehicle(this.ride);
+    this.vehicle = buildVehicle(this.ride, paint);
     this.vehicle.rider.visible = true;
     this.group.add(this.vehicle.group);
   }
@@ -102,6 +88,14 @@ export class RemotePlayer {
     this.group.remove(this.vehicle.group);
     this.vehicle.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
     this.vehicle = null;
+  }
+
+  /** What their arm and head are doing. */
+  setAction(pitch, held, swinging, emote = 0) {
+    this.emote = emote || 0;
+    this.pitch = Number(pitch) || 0;
+    this.held = held || 0;
+    this.swinging = !!swinging;
   }
 
   setTarget(x, y, z, yaw) {
@@ -124,6 +118,12 @@ export class RemotePlayer {
     const moved = Math.hypot(this.position.x - this.group.position.x, this.position.z - this.group.position.z);
     this.group.position.copy(this.position);
     this.group.rotation.y = this.yaw;
+    if (this.swinging && this._swingLeft <= 0) this._swingLeft = 0.3;
+    this._swingLeft = Math.max(0, this._swingLeft - dt);
+    poseAvatar(this.avatar, dt, {
+      speed: moved / Math.max(dt, 0.001), pitch: this.pitch, held: this.held, emote: this.emote,
+      swing: this._swingLeft > 0 ? 1 - this._swingLeft / 0.3 : 0,
+    });
     for (const s of this.vehicle?.spinners || []) {
       if (s.driven === 'wheel') s.part.rotation[s.axis] -= moved / s.radius;
       else s.part.rotation[s.axis] += s.rate * dt;
@@ -133,12 +133,6 @@ export class RemotePlayer {
   dispose() {
     this._dropVehicle();
     this.scene.remove(this.group);
-    this.group.traverse((obj) => {
-      if (obj.geometry) obj.geometry.dispose();
-      if (obj.material) {
-        if (obj.material.map) obj.material.map.dispose();
-        obj.material.dispose();
-      }
-    });
+    disposeModel(this.group);
   }
 }

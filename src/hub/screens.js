@@ -121,7 +121,7 @@ function showAuth({ error = '', notice = '', tab = 'login', retry = null } = {})
   let mode = tab;
   const errEl = h('p', { class: 'hub-error', role: 'alert', text: error });
   const noticeEl = h('p', { class: 'hub-notice', text: notice || takeNotice() });
-  const user = h('input', { class: 'hub-input', id: 'hubUser', type: 'text', maxlength: '20', autocomplete: 'username', required: true, placeholder: 'e.g. steve_99' });
+  const user = h('input', { class: 'hub-input', id: 'hubUser', type: 'text', maxlength: '20', autocomplete: 'username', required: true, placeholder: 'e.g. builder_99' });
   const pass = h('input', { class: 'hub-input', id: 'hubPass', type: 'password', maxlength: '128', required: true });
   const hint = h('span', { class: 'hint' });
   const submit = h('button', { class: 'hub-btn primary block', type: 'submit' });
@@ -155,7 +155,7 @@ function showAuth({ error = '', notice = '', tab = 'login', retry = null } = {})
   submit);
 
   mount(h('div', { class: 'hub-card' },
-    h('div', { class: 'hub-brand' }, h('h1', { text: '⛏️ Minecraft Web Sandbox' }), h('p', { text: 'Build, explore and play with friends.' })),
+    h('div', { class: 'hub-brand' }, h('h1', { text: '⚙️ Gridstead' }), h('p', { text: 'Build things that work, and build up the villages.' })),
     h('div', { class: 'hub-tabs', role: 'tablist' }, tabLogin, tabReg),
     noticeEl, errEl,
     retry ? h('p', {}, h('button', { class: 'hub-link', type: 'button', text: 'Try again', onclick: retry })) : null,

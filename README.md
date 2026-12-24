@@ -1,13 +1,21 @@
-# Voxel Sandbox
+# Gridstead
 
-A small 3D voxel sandbox game built with Three.js. Inspired by Minecraft, not affiliated with or endorsed by Mojang/Microsoft.
+A small 3D voxel sandbox game built with Three.js. An original game about building things that work and building up villages.
 
 **Putting it online for other people: see [DEPLOY.md](DEPLOY.md)** (Docker, HTTPS, backups).
+
+## Village orders
+
+Each village asks for one thing at a time: street lamps, a paved square, a farm,
+a house, a water tower, a clock tower, and then supplies. Put the goods in the
+Village Depot by the well, by hand or by cargo wagon. The village builds it,
+leaves a reward in the depot and posts the next order. The rules are in
+`src/orders.js`.
 
 ## Run it
 
 ```bash
-cd D:\work\minecraft-clone
+cd voxel-sandbox
 npm install
 npm start
 ```
@@ -147,7 +155,7 @@ below to be running.
 - Post-processing: ACES filmic tone mapping + bloom, so the sun (and only genuinely bright things) actually glows/flares instead of being a flat-colored disc; softer, wispier cloud silhouettes (feathered alpha texture) instead of hard-edged rectangles
 - Basic physics: sand/gravel fall when unsupported (chain-reacts if something was stacked on top); fire (craft Flint and Steel from an Iron Ingot + Coal, then right-click a flammable block) spreads across wood/planks/leaves/tall grass, burns out after a random lifespan, is extinguished by adjacent water, and damages the player on contact (reduced by armor); water floods into dug-out spaces and flows down cliffs/shafts with a limited spread radius, matching vanilla's fixed source range rather than a full per-cell fluid simulation
 - Villagers: one per house (Farmer/Armorer/Merchant, colored robe+hat per profession), spawned into each village and exempted from the usual wildlife despawn-by-distance so they stick around. Right-click one to trade fixed item-for-item barters (no currency item exists here). Attacking a villager lowers a global reputation counter; below a threshold, villagers refuse to trade until it recovers
-- Bump-mapped terrain: every block texture's own grain/bevel/mortar detail (already painted into the color atlas) is reused as a heightmap, so surfaces catch light and shadow like they have real bumps instead of being flat-shaded - the same "no new geometry" trick real Minecraft shader packs use
+- Bump-mapped terrain: every block texture's own grain/bevel/mortar detail (already painted into the color atlas) is reused as a heightmap, so surfaces catch light and shadow like they have real bumps instead of being flat-shaded - the same "no new geometry" trick voxel shader packs use
 - A dense grass-blade overlay near the player (out to ~14 blocks, invisible past that) - thin cross-billboard blades scattered over grass so it reads as an actual hairy grass field up close instead of a flat green top face
 - Wind sway: leaves, tall grass, flowers, and the grass-blade overlay all gently sway (phase-offset per block/instance so a whole field doesn't move in lockstep) instead of holding perfectly still
 - Mob leg animation now scales with actual movement speed (previously a fixed wall-clock rate regardless of speed) - a fleeing/chasing mob's legs cycle visibly faster than one ambling around, and stop when it's stationary
@@ -164,7 +172,7 @@ below to be running.
 ## Project Structure
 
 ```
-minecraft-clone/
+voxel-sandbox/
   index.html        # Entry point + HUD
   style.css         # UI styling
   package.json      # Serves the static files via `npx serve`
@@ -191,38 +199,11 @@ minecraft-clone/
 
 ## Limitations
 
-Not a full Minecraft clone: no redstone/circuits/automation (nothing you
-build can "do" anything on its own), no enchanting, no nether/end, and
-survival-mode PvP has no opt-out toggle (it's always on in multiplayer,
-like a vanilla server with PvP enabled). No structural collapse either -
-like vanilla Minecraft itself, floating blocks are fine; only sand/gravel
-respond to gravity. The fire/fluid/falling-block physics and villagers (see
-Features) are client-side only, same as villages/Taj Mahal - not mirrored
-to the multiplayer server, so a burning building, a flood, or a villager's
-exact position looks slightly different per player in multiplayer rather
-than being server-authoritative. Villager trading is flat item-for-item
-barter (no currency item, no per-use price escalation like vanilla's
-emeralds), reputation is a single global counter rather than per-village,
-and villagers don't have beds/jobs-site blocks/breeding - they just stand
-near their house and trade. Content (blocks, tools, recipes) is a fixed
-list baked into the code, not something a player can invent at runtime.
-Arcade mode is a continuous respawning deathmatch, not a
-battle-royale - no rounds, no last-player-standing win condition, no
-shrinking safe zone, no loot spawns/pickups (guns are granted directly);
-the arena is also flat (no ramps/multi-level platforms yet).
-
-Accounts are real (scrypt-hashed passwords, never plaintext) but dev-scale:
-sessions are an in-memory token on the registry process, not a database
-table or JWT, so they reset if the registry restarts (you'd just log in
-again - nothing else is lost); there's no email/password-reset, no "forgot
-password", and no rate-limiting on login attempts. The server browser only
-ever shows servers that are actually running and heartbeating right now -
-there's no way to list a server that's offline, and nothing stops someone
-from connecting to a game server directly by address without ever touching
-an account (multiplayer usernames were never authenticated before this and
-still aren't enforced at the WebSocket layer - the account system gates the
-*landing page's* flow, not the protocol itself).
+- Survival-mode PvP is always on in multiplayer; there is no opt-out yet.
+- No structural collapse: floating blocks stay up. Only sand and gravel fall.
+- A painted vehicle drops the unpainted item when you break it.
+- Stairs and slabs cannot be painted.
 
 ## License
 
-MIT for the code in this folder. No Minecraft assets, textures, or sounds are used.
+MIT for the code in this folder. No assets, textures or sounds from other games are used.

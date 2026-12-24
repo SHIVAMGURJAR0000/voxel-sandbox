@@ -40,12 +40,13 @@ export const RECIPES = [
   shaped(B.TORCH, 4, ['C', 'S'], { C: B.COAL, S: B.STICK }),
   shaped(B.FURNACE, 1, ['CCC', 'C C', 'CCC'], { C: B.COBBLE }),
   shaped(B.CHEST, 1, ['PPP', 'P P', 'PPP'], { P: B.PLANKS }),
+  shaped(B.DEPOT, 1, ['PPP', 'PIP', 'PPP'], { P: B.PLANKS, I: B.IRON_INGOT }),
   shaped(B.DOOR, 2, ['PP', 'PP', 'PP'], { P: B.PLANKS }),
   // building
   square(B.STONE, B.STONE_BRICKS, 4),
   square(B.SAND, B.SANDSTONE, 1),
   shaped(B.BOOKSHELF, 1, ['PPP', 'LLL', 'PPP'], { P: B.PLANKS, L: B.LEATHER }),
-  shaped(B.GLOWSTONE, 2, ['GL', 'LG'], { G: B.GOLD_INGOT, L: B.GLASS }),
+  shaped(B.GLOW_CRYSTAL, 2, ['GL', 'LG'], { G: B.GOLD_INGOT, L: B.GLASS }),
   slab(B.PLANKS, B.PLANK_SLAB),
   slab(B.COBBLE, B.COBBLE_SLAB),
   slab(B.STONE_BRICKS, B.STONE_BRICK_SLAB),
@@ -87,18 +88,29 @@ export const RECIPES = [
   // farming
   shaped(B.BREAD, 1, ['WWW'], { W: B.WHEAT }),
   square(B.LEAVES, B.BONE_MEAL, 1),
-  // redstone
+  // circuit
   shaped(B.LEVER, 1, ['S', 'C'], { S: B.STICK, C: B.COBBLE }),
   shapeless(B.BUTTON, 1, B.STONE),
   shaped(B.PLATE, 1, ['TT'], { T: B.STONE }),
-  shaped(B.REDSTONE_TORCH, 1, ['R', 'S'], { R: B.WIRE, S: B.STICK }),
-  shaped(B.LAMP, 1, [' R ', 'RGR', ' R '], { R: B.WIRE, G: B.GLOWSTONE }),
+  shaped(B.SIGNAL_TORCH, 1, ['R', 'S'], { R: B.WIRE, S: B.STICK }),
+  shaped(B.LAMP, 1, [' R ', 'RGR', ' R '], { R: B.WIRE, G: B.GLOW_CRYSTAL }),
   shaped(B.TNT, 1, ['CSC', 'SCS', 'CSC'], { C: B.COAL, S: B.SAND }),
-  shaped(B.REPEATER, 1, ['TRT', 'SSS'], { T: B.REDSTONE_TORCH, R: B.WIRE, S: B.STONE }),
+  shaped(B.REPEATER, 1, ['TRT', 'SSS'], { T: B.SIGNAL_TORCH, R: B.WIRE, S: B.STONE }),
   shaped(B.PISTON, 1, ['PPP', 'CIC', 'CRC'], { P: B.PLANKS, C: B.COBBLE, I: B.IRON_INGOT, R: B.WIRE }),
   shapeless(B.STICKY_PISTON, 1, B.PISTON, B.WHEAT), // no slime here: wheat makes the glue
-  shaped(B.REDSTONE_BLOCK, 1, ['RRR', 'RRR', 'RRR'], { R: B.WIRE }),
-  shapeless(B.WIRE, 9, B.REDSTONE_BLOCK),
+  shaped(B.SIGNAL_BLOCK, 1, ['RRR', 'RRR', 'RRR'], { R: B.WIRE }),
+  shapeless(B.WIRE, 9, B.SIGNAL_BLOCK),
+  // fishing, paint and the railway
+  shaped(B.FISHING_ROD, 1, ['  S', ' SW', 'S W'], { S: B.STICK, W: B.WOOL }),
+  shapeless(B.RED_PAINT, 4, B.RED_FLOWER),
+  shapeless(B.YELLOW_PAINT, 4, B.YELLOW_FLOWER),
+  shapeless(B.GREEN_PAINT, 4, B.CACTUS),
+  shapeless(B.BLUE_PAINT, 4, B.CLAY),
+  shapeless(B.BLACK_PAINT, 4, B.COAL),
+  shapeless(B.WHITE_PAINT, 4, B.BONE_MEAL),
+  shaped(B.RAIL, 16, ['I I', 'ISI', 'I I'], { I: B.IRON_INGOT, S: B.STICK }),
+  shaped(B.TRAIN, 1, ['  I', 'IFI', 'III'], { I: B.IRON_INGOT, F: B.FURNACE }),
+  shaped(B.CARGO_WAGON, 1, ['ICI', 'III'], { I: B.IRON_INGOT, C: B.CHEST }),
   // workshop: the first machines are built by hand, everything else by them
   shaped(B.CRUSHER, 1, ['CIC', 'CIC', 'CCC'], { C: B.COBBLE, I: B.IRON_INGOT }),
   shaped(B.BLAST_FURNACE, 1, ['BBB', 'BFB', 'BBB'], { B: B.BRICK, F: B.FURNACE }),
@@ -184,6 +196,7 @@ export const SMELT_RECIPES = [
   { input: B.STONE.id, output: B.SMOOTH_STONE.id, time: 3 },
   { input: B.CLAY.id, output: B.BRICK.id, time: 3 },
   { input: B.RAW_MEAT.id, output: B.COOKED_MEAT.id, time: 3 },
+  { input: B.RAW_FISH.id, output: B.COOKED_FISH.id, time: 3 },
   { input: B.DOUGH.id, output: B.BREAD.id, time: 3 },
 ];
 

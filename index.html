@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Minecraft Production Sandbox</title>
+  <title>Gridstead</title>
   <link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect width=%2216%22 height=%2216%22 fill=%22%235cb85c%22/><rect y=%2210%22 width=%2216%22 height=%226%22 fill=%22%238b5a2b%22/></svg>" />
   <link rel="stylesheet" href="./style.css" />
 </head>
@@ -19,9 +19,9 @@
     <div id="itemName"></div>
 
     <div id="statusBars">
-      <div id="hearts"></div>
-      <div id="hunger"></div>
-      <div id="oxygen"></div>
+      <div id="healthBar" class="stat-bar"><span class="stat-label">Health</span><span class="stat-track"><i></i></span><span class="stat-value"></span></div>
+      <div id="energyBar" class="stat-bar"><span class="stat-label">Energy</span><span class="stat-track"><i></i></span><span class="stat-value"></span></div>
+      <div id="airBar" class="stat-bar hidden"><span class="stat-label">Air</span><span class="stat-track"><i></i></span><span class="stat-value"></span></div>
     </div>
 
     <div id="targetBlockInfo">Target: <span id="targetBlockName">Air</span></div>
@@ -31,6 +31,13 @@
       <div><span class="goal-count"></span><button type="button" id="goalHide" title="Hide (G)">✕</button></div>
       <div class="goal-text"></div>
       <div class="goal-how"></div>
+    </div>
+
+    <!-- What the village you are in is asking for (src/orders.js). -->
+    <div id="orderCard" class="hidden">
+      <div class="order-title"></div>
+      <div class="order-needs"></div>
+      <div class="order-how">Put these in the Village Depot by the well.</div>
     </div>
 
     <div id="stats">
@@ -77,11 +84,13 @@
       <div><b>Mouse</b> look &nbsp; <b>Left click</b> mine &nbsp; <b>Right click</b> place / use / eat / feed</div>
       <div><b>E</b> recipe book &nbsp; <b>Shift + right click</b> place on a chest, door or table</div>
       <div><b>1-9</b> hotbar slot &nbsp; <b>E</b> inventory &nbsp; <b>K</b> AI Agent &nbsp; <b>R</b> fly &nbsp; <b>F</b> fog</div>
-      <div><b>V</b> vehicle view &nbsp; <b>Enter</b> chat &nbsp; <b>M</b> hide chat &nbsp; <b>H</b> this help &nbsp; <b>G</b> goals &nbsp; <b>F3</b>/<b>P</b> details &nbsp; <b>Esc</b> pause menu</div>
+      <div><b>N</b> map &nbsp; <b>Z</b> wave &nbsp; <b>X</b> dance &nbsp; <b>O</b> photo &nbsp; <b>Y</b> rain on/off (solo)</div>
+      <div><b>V</b> camera view &nbsp; <b>Enter</b> chat &nbsp; <b>M</b> hide chat &nbsp; <b>H</b> this help &nbsp; <b>G</b> goals &nbsp; <b>F3</b>/<b>P</b> details &nbsp; <b>Esc</b> pause menu</div>
     </div>
   </div>
 
   <div id="underwaterOverlay"></div>
+  <div id="photoFlash"></div>
   <div id="deathFlash"></div>
 
   <!-- Arcade elimination toast - a quick non-blocking message instead of
@@ -285,7 +294,7 @@
   <!-- Start Screen -->
   <div id="startScreen">
     <div id="startScreenContent">
-      <h1>⛏️ Minecraft Web Sandbox</h1>
+      <h1>⚙️ Gridstead</h1>
       <p class="subtitle">A complete 3D voxel world with Autonomous AI Companion</p>
       
       <div class="start-info">

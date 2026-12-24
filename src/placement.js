@@ -1,6 +1,6 @@
 // What right-clicking with an item does to the world: which cell gets which
 // block, including facing for stairs, doors and torches. Pure logic.
-import { BLOCK, BED_BASE, getBlock, isSturdy, doorId, DIRS, CROP_BASE, collisionBoxes, repeaterId, pistonId, REDSTONE_WALL_BASE, PARKED_BASE, isWater } from './blocks.js';
+import { BLOCK, BED_BASE, getBlock, isSturdy, doorId, DIRS, CROP_BASE, collisionBoxes, repeaterId, pistonId, SIGNAL_WALL_BASE, PARKED_BASE, isWater, cartId } from './blocks.js';
 
 /** 0 north, 1 east, 2 south, 3 west: the way a player with this yaw looks. */
 export function facingFromYaw(yaw) {
@@ -49,6 +49,17 @@ export function planUse(world, target, itemId, yaw, player, mobs = [], pitch = 0
     if (blockId !== BLOCK.FARMLAND.id || !onTop || !replaceable(get(x, y + 1, z))) return null;
     return { edits: [[x, y + 1, z, CROP_BASE[item.plants]]], consume: true };
   }
+  // Trains and wagons go only on a rail, and take its place.
+  if (item.cart || item.vehicle === 'train') {
+    if (!clicked?.rail) return null;
+    // Turned along the line: the way you look if rail runs there, else the next best.
+    const look = facingFromYaw(yaw);
+    const along = [0, 2, 1, 3].map((t) => (look + t) % 4)
+      .find((f) => [0, 1, -1].some((dy) => getBlock(get(x + DIRS[f][0], y + dy, z + DIRS[f][2]))?.rail)) ?? look;
+    const id = item.cart ? cartId(along, false) : PARKED_BASE.train + along;
+    if (hitsPlayer(x, y, z, id)) return null;
+    return { edits: [[x, y, z, id]], consume: true };
+  }
   // A vehicle is set down facing the way you look; a boat goes on top of water.
   if (item.vehicle) {
     let wy = prevY;
@@ -95,14 +106,16 @@ export function planUse(world, target, itemId, yaw, player, mobs = [], pitch = 0
     const foot = BED_BASE + facing * 2;
     if (hitsPlayer(px, py, pz, foot) || hitsPlayer(hx, py, hz, foot + 1)) return null;
     return { edits: [[px, py, pz, foot], [hx, py, hz, foot + 1]], consume: true };
+  } else if (item.rail) {
+    if (!isSturdy(below)) return null;
   } else if (item.repeater) {
     if (!isSturdy(below)) return null;
     id = repeaterId(facing, 1, false); // points the way the player is looking
   } else if (item.piston) {
     // Faces the player; looking steeply down makes it point up.
     id = pistonId(pitch < -0.9 ? 4 : (facing + 2) % 4, item.piston.sticky, false);
-  } else if (itemId === BLOCK.REDSTONE_TORCH.id && wallAt >= 0 && isSturdy(blockId)) {
-    id = REDSTONE_WALL_BASE + wallAt * 2;
+  } else if (itemId === BLOCK.SIGNAL_TORCH.id && wallAt >= 0 && isSturdy(blockId)) {
+    id = SIGNAL_WALL_BASE + wallAt * 2;
   } else if (item.torch) {
     // Clicking a wall's side hangs the torch on it; otherwise it stands.
     if (wallAt >= 0 && isSturdy(blockId)) id = BLOCK.WALL_TORCH_N.id + wallAt;

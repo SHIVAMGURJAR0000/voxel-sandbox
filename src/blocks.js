@@ -1,8 +1,8 @@
-// Block type registry. Inspired by Minecraft, not affiliated.
+// Block type registry.
 // Each block references procedural tiles by name. The TextureAtlas in world.js
 // renders each tile to a 16x16 canvas and uploads a single texture used for
 // all chunk meshes. Per-face culling + per-vertex AO + UVs give the world a
-// real "Minecraft feel" without requiring external texture assets.
+// hand-made block feel without requiring external texture assets.
 
 // ---- Shape helpers ----------------------------------------------------------
 // A box is [x0, y0, z0, x1, y1, z1] inside the block's own 1x1x1 cell.
@@ -21,9 +21,9 @@ function cube(id, name, tile, color, extra = {}) {
   return { id, name, solid: true, tiles: { top: tile, side: tile, bottom: tile }, color, ...extra };
 }
 
-function redstone(id, name, kind, { tile, tiles, ...extra }) {
+function circuit(id, name, kind, { tile, tiles, ...extra }) {
   return {
-    id, name, solid: false, transparent: true, redstone: kind,
+    id, name, solid: false, transparent: true, circuit: kind,
     tiles: tiles || { top: tile, side: tile, bottom: tile }, color: 0xcc2222, ...extra,
   };
 }
@@ -112,7 +112,7 @@ export const BLOCK = {
   YELLOW_WOOL:  cube(55, 'Yellow Wool', 'wool_yellow', 0xe5c23a, { flammable: true }),
   BLACK_WOOL:   cube(56, 'Black Wool', 'wool_black', 0x2a2a2e, { flammable: true }),
   BOOKSHELF:    cube(57, 'Bookshelf', 'bookshelf', 0xa9814f, { flammable: true, tiles: { top: 'planks', side: 'bookshelf', bottom: 'planks' } }),
-  GLOWSTONE:    cube(58, 'Glowstone', 'glowstone', 0xffd97a, { light: 15 }),
+  GLOW_CRYSTAL:    cube(58, 'Glow Crystal', 'glow_crystal', 0xffd97a, { light: 15 }),
   CHEST: { id: 59, name: 'Chest', solid: true, transparent: true, interactive: true, isChest: true,
     tiles: { top: 'chest_top', side: 'chest_side', bottom: 'chest_top' }, shape: [px(1, 0, 1, 15, 14, 15)], color: 0x9a6a2a },
 
@@ -120,28 +120,28 @@ export const BLOCK = {
   FARMLAND: { id: 110, name: 'Farmland', solid: true, transparent: true, shape: [px(0, 0, 0, 16, 15, 16)],
     tiles: { top: 'farmland', side: 'dirt', bottom: 'dirt' }, color: 0x6a4320 },
 
-  // ---- Redstone ----
-  WIRE: redstone(120, 'Redstone Dust', 'wire', { wire: true, tile: 'wire_off', icon: 'item_redstone', select: [px(0, 0, 0, 16, 2, 16)] }),
-  WIRE_ON: redstone(121, 'Redstone Dust', 'wire', { wire: true, on: true, tile: 'wire_on', icon: 'item_redstone', select: [px(0, 0, 0, 16, 2, 16)] }),
-  LEVER: redstone(122, 'Lever', 'source', { tile: 'lever', icon: 'item_lever', interactive: true,
+  // ---- Signal ----
+  WIRE: circuit(120, 'Signal Wire', 'wire', { wire: true, tile: 'wire_off', icon: 'item_signal', select: [px(0, 0, 0, 16, 2, 16)] }),
+  WIRE_ON: circuit(121, 'Signal Wire', 'wire', { wire: true, on: true, tile: 'wire_on', icon: 'item_signal', select: [px(0, 0, 0, 16, 2, 16)] }),
+  LEVER: circuit(122, 'Lever', 'source', { tile: 'lever', icon: 'item_lever', interactive: true,
     shape: [px(5, 0, 4, 11, 3, 12), px(7, 3, 4, 9, 10, 6)], select: [px(4, 0, 3, 12, 11, 13)] }),
-  LEVER_ON: redstone(123, 'Lever', 'source', { on: true, tile: 'lever', icon: 'item_lever', interactive: true,
+  LEVER_ON: circuit(123, 'Lever', 'source', { on: true, tile: 'lever', icon: 'item_lever', interactive: true,
     shape: [px(5, 0, 4, 11, 3, 12), px(7, 3, 10, 9, 10, 12)], select: [px(4, 0, 3, 12, 11, 13)] }),
-  BUTTON: redstone(124, 'Button', 'source', { tile: 'stone', icon: 'item_button', interactive: true,
+  BUTTON: circuit(124, 'Button', 'source', { tile: 'stone', icon: 'item_button', interactive: true,
     shape: [px(5, 0, 6, 11, 3, 10)] }),
-  BUTTON_ON: redstone(125, 'Button', 'source', { on: true, tile: 'stone', icon: 'item_button', interactive: true,
+  BUTTON_ON: circuit(125, 'Button', 'source', { on: true, tile: 'stone', icon: 'item_button', interactive: true,
     shape: [px(5, 0, 6, 11, 1, 10)] }),
-  PLATE: redstone(126, 'Pressure Plate', 'source', { tile: 'smooth_stone', icon: 'item_plate', shape: [px(1, 0, 1, 15, 2, 15)] }),
-  PLATE_ON: redstone(127, 'Pressure Plate', 'source', { on: true, tile: 'smooth_stone', icon: 'item_plate', shape: [px(1, 0, 1, 15, 1, 15)] }),
-  LAMP: cube(128, 'Redstone Lamp', 'lamp_off', 0x6a4a2a, { redstone: 'consumer' }),
-  LAMP_ON: cube(129, 'Redstone Lamp', 'lamp_on', 0xffd27a, { redstone: 'consumer', light: 15, on: true }),
-  TNT: cube(130, 'TNT', 'tnt_side', 0xcc3322, { redstone: 'consumer', tiles: { top: 'tnt_top', side: 'tnt_side', bottom: 'tnt_top' } }),
+  PLATE: circuit(126, 'Pressure Plate', 'source', { tile: 'smooth_stone', icon: 'item_plate', shape: [px(1, 0, 1, 15, 2, 15)] }),
+  PLATE_ON: circuit(127, 'Pressure Plate', 'source', { on: true, tile: 'smooth_stone', icon: 'item_plate', shape: [px(1, 0, 1, 15, 1, 15)] }),
+  LAMP: cube(128, 'Signal Lamp', 'lamp_off', 0x6a4a2a, { circuit: 'consumer' }),
+  LAMP_ON: cube(129, 'Signal Lamp', 'lamp_on', 0xffd27a, { circuit: 'consumer', light: 15, on: true }),
+  TNT: cube(130, 'TNT', 'tnt_side', 0xcc3322, { circuit: 'consumer', tiles: { top: 'tnt_top', side: 'tnt_side', bottom: 'tnt_top' } }),
   TNT_PRIMED: cube(131, 'Primed TNT', 'tnt_primed', 0xffffff, { light: 8 }),
-  REDSTONE_ORE: cube(132, 'Redstone Ore', 'redstone_ore', 0xaa2222, { hardness: 2.0 }),
-  REDSTONE_TORCH: redstone(133, 'Redstone Torch', 'source', { on: true, tile: 'redstone_torch', icon: 'item_redstone_torch', light: 7,
-    tiles: { top: 'red_flame', side: 'redstone_torch', bottom: 'redstone_torch' },
+  SIGNAL_ORE: cube(132, 'Signal Ore', 'signal_ore', 0xaa2222, { hardness: 2.0 }),
+  SIGNAL_TORCH: circuit(133, 'Signal Torch', 'source', { on: true, tile: 'signal_torch', icon: 'item_signal_torch', light: 7,
+    tiles: { top: 'red_flame', side: 'signal_torch', bottom: 'signal_torch' },
     shape: [px(7, 0, 7, 9, 10, 9)], select: [px(6, 0, 6, 10, 11, 10)] }),
-  REDSTONE_TORCH_OFF: redstone(134, 'Redstone Torch', 'source', { tile: 'redstone_torch_off', icon: 'item_redstone_torch',
+  SIGNAL_TORCH_OFF: circuit(134, 'Signal Torch', 'source', { tile: 'signal_torch_off', icon: 'item_signal_torch',
     shape: [px(7, 0, 7, 9, 10, 9)], select: [px(6, 0, 6, 10, 11, 10)] }),
 
   // ---- Items (held in the inventory, never placed as a block) ----
@@ -359,7 +359,7 @@ for (let f = 0; f < 4; f++) {
   for (let delay = 1; delay <= 4; delay++) {
     for (const on of [false, true]) {
       const back = 5 + (delay - 1) * 2;
-      addBlock(f === 0 && delay === 1 && !on ? 'REPEATER' : `REPEATER_${f}_${delay}_${on ? 'ON' : 'OFF'}`, redstone(
+      addBlock(f === 0 && delay === 1 && !on ? 'REPEATER' : `REPEATER_${f}_${delay}_${on ? 'ON' : 'OFF'}`, circuit(
         repeaterId(f, delay, on), 'Repeater', 'repeater', {
           on, repeater: { facing: f, delay }, interactive: true, tile: on ? 'repeater_on' : 'repeater_off', icon: 'item_repeater',
           shape: rotateBoxes([px(0, 0, 0, 16, 2, 16), px(7, 2, 2, 9, 7, 4), px(7, 2, back, 9, 7, back + 2)], f),
@@ -369,22 +369,22 @@ for (let f = 0; f < 4; f++) {
   }
 }
 
-// Redstone torches on a wall; `attach` is where the wall is, as for plain torches.
-export const REDSTONE_WALL_BASE = 244;
+// Signal torches on a wall; `attach` is where the wall is, as for plain torches.
+export const SIGNAL_WALL_BASE = 244;
 for (let f = 0; f < 4; f++) {
   for (const on of [true, false]) {
-    addBlock(`REDSTONE_WALL_TORCH_${FACE_KEYS[f]}${on ? '' : '_OFF'}`, redstone(
-      REDSTONE_WALL_BASE + f * 2 + (on ? 0 : 1), 'Redstone Torch', 'source', {
-        on, attach: f, redstoneTorch: true, light: on ? 7 : 0, icon: 'item_redstone_torch',
-        tile: on ? 'redstone_torch' : 'redstone_torch_off',
+    addBlock(`SIGNAL_WALL_TORCH_${FACE_KEYS[f]}${on ? '' : '_OFF'}`, circuit(
+      SIGNAL_WALL_BASE + f * 2 + (on ? 0 : 1), 'Signal Torch', 'source', {
+        on, attach: f, signalTorch: true, light: on ? 7 : 0, icon: 'item_signal_torch',
+        tile: on ? 'signal_torch' : 'signal_torch_off',
         shape: rotateBoxes([px(7, 3, 0, 9, 13, 3)], f), select: rotateBoxes([px(5, 2, 0, 11, 14, 5)], f),
       }));
   }
 }
-BLOCK.REDSTONE_TORCH.redstoneTorch = true;
-BLOCK.REDSTONE_TORCH_OFF.redstoneTorch = true;
+BLOCK.SIGNAL_TORCH.signalTorch = true;
+BLOCK.SIGNAL_TORCH_OFF.signalTorch = true;
 
-addBlock('REDSTONE_BLOCK', cube(252, 'Redstone Block', 'redstone_block', 0xc01818, { redstone: 'source', on: true }));
+addBlock('SIGNAL_BLOCK', cube(252, 'Signal Block', 'signal_block', 0xc01818, { circuit: 'source', on: true }));
 
 // Pistons point north, east, south, west or up. The head is its own block.
 export const PISTON_DIRS = [...DIRS, [0, 1, 0]];
@@ -402,7 +402,7 @@ for (const sticky of [false, true]) {
       const first = f === 0 && !extended;
       addBlock(first ? (sticky ? 'STICKY_PISTON' : 'PISTON') : `PISTON_${sticky ? 'S' : 'N'}_${f}_${extended ? 1 : 0}`, {
         id: pistonId(f, sticky, extended), name: sticky ? 'Sticky Piston' : 'Piston', solid: true, transparent: true,
-        redstone: 'piston', piston: { facing: f, sticky, extended }, color: sticky ? 0x6f9a3a : 0xa8884a,
+        circuit: 'piston', piston: { facing: f, sticky, extended }, color: sticky ? 0x6f9a3a : 0xa8884a,
         shape: f < 4 ? turned(extended ? [body] : [body, plate], f) : upright,
         tiles: { top: sticky && f === 4 ? 'piston_sticky' : 'piston_face', side: 'piston_side', bottom: 'piston_side' },
         icon: sticky ? 'item_sticky_piston' : 'item_piston',
@@ -423,12 +423,12 @@ export function isPushable(id) {
   const b = getBlock(id);
   return !!b && b.solid === true && id !== BLOCK.BEDROCK.id && !b.isChest && !b.isFurnace && !b.door && !b.bed
     && !b.openable && !b.pistonHead && !b.piston?.extended
-    && !b.machine && !b.generator && !b.device && !b.tv;
+    && !b.machine && !b.generator && !b.device && !b.tv && !b.cart;
 }
 
 // Things that rest on the block below and fall off when it goes away.
 for (const b of [BLOCK.WIRE, BLOCK.WIRE_ON, BLOCK.LEVER, BLOCK.LEVER_ON, BLOCK.BUTTON, BLOCK.BUTTON_ON,
-  BLOCK.PLATE, BLOCK.PLATE_ON, BLOCK.REDSTONE_TORCH, BLOCK.REDSTONE_TORCH_OFF, BLOCK.RED_FLOWER, BLOCK.YELLOW_FLOWER,
+  BLOCK.PLATE, BLOCK.PLATE_ON, BLOCK.SIGNAL_TORCH, BLOCK.SIGNAL_TORCH_OFF, BLOCK.RED_FLOWER, BLOCK.YELLOW_FLOWER,
   BLOCK.TALL_GRASS]) b.needsFloor = true;
 for (let id = REPEATER_BASE; id < REPEATER_BASE + 32; id++) Object.values(BLOCK).find((b) => b.id === id).needsFloor = true;
 for (const b of [BLOCK.AIR, BLOCK.WATER, BLOCK.TALL_GRASS, BLOCK.FIRE]) b.replaceable = true;
@@ -541,11 +541,12 @@ item('BOOK', 298, 'Book', 'book', 0x8a3b2b);
 item('ROTOR_BLADE', 299, 'Rotor Blade', 'rod', 0x6f8796);
 item('WHEEL', 338, 'Wheel', 'disc', 0x333338);
 item('CAR', 339, 'Electric Car', 'car', 0xdcb42c, { vehicle: 'car' });
+item('TRAIN', 412, 'Steam Train', 'train', 0x2f6b4f, { vehicle: 'train' });
 item('PLANE', 360, 'Aeroplane', 'plane', 0xe8e8e8, { vehicle: 'plane' });
 // Parked vehicles: one id per direction they face. vehicleModels.js draws the
 // model over a small pad, and vehicles.js drives it. The helicopter's first
 // parked block is also the one you carry.
-export const PARKED_BASE = { helicopter: 334, bicycle: 340, scooter: 344, boat: 348, car: 352, plane: 356 };
+export const PARKED_BASE = { helicopter: 334, bicycle: 340, scooter: 344, boat: 348, car: 352, plane: 356, train: 416 };
 for (const [type, base] of Object.entries(PARKED_BASE)) {
   const key = type.toUpperCase();
   const own = BLOCK[key]; // absent for the helicopter, defined below
@@ -587,6 +588,121 @@ onOff('HARVESTER', 328, 'Harvester', 0x5fbf5f, 'd_harvest', 'device', 'harvester
 onOff('SPRINKLER', 330, 'Sprinkler', 0x5fbfbf, 'd_spray', 'device', 'sprinkler');
 BLOCK.ELECTRIC_LAMP_ON.light = 15;
 onOff('TV', 332, 'TV Screen', 0x151515, 'tv', 'device', 'tv', { tv: true });
+
+// ---- fishing ----------------------------------------------------------------
+// Where a village's orders are delivered (src/orders.js). It holds items like a chest.
+addBlock('DEPOT', { id: 402, name: 'Village Depot', solid: true, interactive: true, color: 0x2f7f8f,
+  tiles: { top: 'depot_top', side: 'depot_side', bottom: 'planks' } });
+
+addBlock('FISHING_ROD', { id: 420, name: 'Fishing Rod', item: true, fishingRod: true, color: 0x8a5a2b, icon: 'item_rod' });
+addBlock('RAW_FISH', { id: 421, name: 'Raw Fish', item: true, isFood: true, foodValue: 2, color: 0x6fa8c8, icon: 'item_fish' });
+addBlock('COOKED_FISH', { id: 422, name: 'Cooked Fish', item: true, isFood: true, foodValue: 6, color: 0xc88a4a, icon: 'item_cooked_fish' });
+
+// ---- paint ------------------------------------------------------------------
+// A tin of paint recolours a block or a vehicle. The world stores only an id per
+// cell, so each colour of a painted thing is its own block.
+export const PAINTS = [
+  { key: 'RED', name: 'Red', color: 0xc0392b },
+  { key: 'YELLOW', name: 'Yellow', color: 0xe5c23a },
+  { key: 'GREEN', name: 'Green', color: 0x3f8a3a },
+  { key: 'BLUE', name: 'Blue', color: 0x2e5fbf },
+  { key: 'BLACK', name: 'Black', color: 0x2a2a2e },
+  { key: 'WHITE', name: 'White', color: 0xeeeeee },
+];
+export const PAINTED_BASE = 430;
+PAINTS.forEach((p, i) => {
+  addBlock(`${p.key}_PAINT`, { id: 424 + i, name: `${p.name} Paint`, item: true, paint: i, color: p.color, icon: `item_paint_${i}` });
+  addBlock(`PAINTED_${p.key}`, cube(PAINTED_BASE + i, `${p.name} Painted Block`, `paint_${i}`, p.color, { paintable: true }));
+});
+for (const key of ['PLANKS', 'STONE', 'COBBLE', 'STONE_BRICKS', 'BRICK', 'SANDSTONE', 'SMOOTH_STONE', 'CONCRETE',
+  'WOOL', 'RED_WOOL', 'BLUE_WOOL', 'GREEN_WOOL', 'YELLOW_WOOL', 'BLACK_WOOL']) BLOCK[key].paintable = true;
+
+// Painted parked vehicles: one id per vehicle, colour and facing.
+const PAINTED_PARKED_BASE = 440;
+const VEHICLE_KINDS = Object.keys(PARKED_BASE);
+export const parkedId = (type, facing, paint = null) => (paint === null || paint === undefined
+  ? PARKED_BASE[type] + facing
+  : PAINTED_PARKED_BASE + (VEHICLE_KINDS.indexOf(type) * PAINTS.length + paint) * 4 + facing);
+for (const type of VEHICLE_KINDS) {
+  const plain = Object.values(BLOCK).find((b) => b.id === PARKED_BASE[type]);
+  for (let paint = 0; paint < PAINTS.length; paint++) {
+    for (let facing = 0; facing < 4; facing++) {
+      const id = parkedId(type, facing, paint);
+      addBlock(`PAINTED_PARKED_${type}_${paint}_${facing}`, {
+        ...plain, id, look: undefined, vehicle: undefined, color: PAINTS[paint].color, parked: { ...plain.parked, facing, paint },
+      });
+    }
+  }
+}
+
+// ---- railway ----------------------------------------------------------------
+// Rails join up with the rails beside them, one block up or down included, so a
+// line can climb a slope. Trains and cargo wagons sit on them.
+addBlock('RAIL', {
+  id: 400, name: 'Rail', solid: false, transparent: true, rail: true, needsFloor: true, color: 0x8a6a4a, icon: 'item_rail',
+  tiles: { top: 'rail_wood', side: 'rail_wood', bottom: 'rail_wood' }, select: [px(0, 0, 0, 16, 3, 16)],
+});
+// Never placed: only lends its picture to the steel bars of a rail.
+addBlock('RAIL_STEEL', {
+  id: 401, name: 'Rail', solid: false, transparent: true, color: 0x9fb4c4,
+  tiles: { top: 'rail_steel', side: 'rail_steel', bottom: 'rail_steel' },
+});
+
+// A freight wagon: a chest on wheels that runs along the line by itself.
+export const CART_BASE = 404;
+export const cartId = (facing, moving) => CART_BASE + facing * 2 + (moving ? 1 : 0);
+const CART_BODY = [
+  px(2, 4, 2, 14, 6, 14), px(2, 6, 2, 14, 12, 3), px(2, 6, 13, 14, 12, 14), px(2, 6, 3, 3, 12, 13), px(13, 6, 3, 14, 12, 13),
+  px(1, 2, 3, 3, 5, 6), px(13, 2, 3, 15, 5, 6), px(1, 2, 10, 3, 5, 13), px(13, 2, 10, 15, 5, 13),
+];
+for (let f = 0; f < 4; f++) {
+  for (const moving of [false, true]) {
+    addBlock(f === 0 && !moving ? 'CARGO_WAGON' : `CARGO_WAGON_${FACE_KEYS[f]}${moving ? '_GO' : ''}`, {
+      id: cartId(f, moving), name: 'Cargo Wagon', solid: true, transparent: true, interactive: true, needsFloor: true,
+      cart: { facing: f, moving }, shape: rotateBoxes(CART_BODY, f), select: [px(1, 0, 1, 15, 12, 15)], collide: [px(1, 0, 1, 15, 12, 15)],
+      tiles: { top: 'planks', side: 'planks', bottom: 'planks' }, color: 0x8a5a2b, icon: 'item_cart',
+    });
+  }
+}
+
+/** Does a rail beside this block run into it? */
+export function isRailLink(id) {
+  const b = getBlock(id);
+  return !!b && (b.rail === true || !!b.cart || b.parked?.type === 'train');
+}
+
+// Arms are drawn towards north (and east for a bend), then turned.
+const SLEEPER_ARM = [px(1, 0, 1, 15, 1, 3), px(1, 0, 5, 15, 1, 7)];
+const BAR_ARM = [px(4, 1, 0, 5, 2, 8), px(11, 1, 0, 12, 2, 8)];
+const BEND_SLEEPERS = [px(1, 0, 1, 15, 1, 3), px(13, 0, 1, 15, 1, 15), px(2, 0, 7, 6, 1, 9), px(5, 0, 9, 9, 1, 12), px(8, 0, 11, 10, 1, 14)];
+const BEND_BARS = [px(4, 1, 0, 5, 2, 12), px(5, 1, 11, 16, 2, 12), px(11, 1, 0, 12, 2, 5), px(12, 1, 4, 16, 2, 5)];
+
+/** What a rail looks like here. `at(dx, dz, dy)` gives the id of a neighbour. */
+export function railShape(at = null) {
+  const links = at ? [0, 1, 2, 3].filter((f) => [0, 1, -1].some((dy) => isRailLink(at(DIRS[f][0], DIRS[f][2], dy)))) : [];
+  // A bend joins two sides that are a quarter turn apart.
+  if (links.length === 2 && (links[1] - links[0]) % 2) {
+    // The drawn bend joins north and east; turn it to the pair we have.
+    const first = links[0] === 0 && links[1] === 3 ? 3 : links[0];
+    return { sleepers: rotateBoxes(BEND_SLEEPERS, first), bars: rotateBoxes(BEND_BARS, (first + 0) % 4) };
+  }
+  let arms = links;
+  if (arms.length < 2) { const f = arms[0] ?? 0; arms = [f, (f + 2) % 4]; }
+  return { sleepers: arms.flatMap((f) => rotateBoxes(SLEEPER_ARM, f)), bars: arms.flatMap((f) => rotateBoxes(BAR_ARM, f)) };
+}
+
+/** The next cell of line when heading `dir`; `prefer` -1 takes a left fork, 1 a right one. */
+export function nextRail(get, x, y, z, dir, prefer = 0) {
+  const turns = prefer < 0 ? [3, 0, 1] : prefer > 0 ? [1, 0, 3] : [0, 1, 3];
+  for (const turn of turns) {
+    const f = (dir + turn) % 4;
+    const [dx, , dz] = DIRS[f];
+    for (const dy of [0, 1, -1]) {
+      if (getBlock(get(x + dx, y + dy, z + dz))?.rail) return { x: x + dx, y: y + dy, z: z + dz, dir: f };
+    }
+  }
+  return null;
+}
 
 const BLOCK_BY_ID = [];
 for (const k of Object.keys(BLOCK)) BLOCK_BY_ID[BLOCK[k].id] = BLOCK[k];
@@ -666,11 +782,12 @@ const CANONICAL = new Map([
 export function canonicalId(id) {
   const b = getBlock(id);
   if (!b) return id;
+  if (b.cart) return BLOCK.CARGO_WAGON.id;
   if (b.stairs !== undefined) return b.stairs;
   if (b.parked) return b.parked.item;
   if (b.door) return BLOCK.DOOR.id;
   if (b.repeater) return BLOCK.REPEATER.id;
-  if (b.redstoneTorch) return BLOCK.REDSTONE_TORCH.id;
+  if (b.signalTorch) return BLOCK.SIGNAL_TORCH.id;
   if (b.piston) return b.piston.sticky ? BLOCK.STICKY_PISTON.id : BLOCK.PISTON.id;
   if (b.torch) return BLOCK.TORCH.id;
   if (b.ladder) return BLOCK.LADDER.id;
@@ -692,7 +809,7 @@ const PICK_TIER = { WOODEN_PICKAXE: 1, STONE_PICKAXE: 2, IRON_PICKAXE: 3, DIAMON
 const TIER_NAME = ['', 'wooden', 'stone', 'iron', 'diamond'];
 
 export function harvestTier(id) {
-  if (id === BLOCK.DIAMOND.id || id === BLOCK.GOLD.id || id === BLOCK.REDSTONE_ORE.id) return 3;
+  if (id === BLOCK.DIAMOND.id || id === BLOCK.GOLD.id || id === BLOCK.SIGNAL_ORE.id) return 3;
   if (id === BLOCK.IRON.id || id === BLOCK.COPPER_ORE.id) return 2;
   if (id === BLOCK.LIMESTONE.id) return 1;
   const b = getBlock(id);
@@ -717,9 +834,11 @@ export function getDrops(id, random = Math.random) {
     if (b.crop.kind === 'carrot') return one(BLOCK.CARROT.id, ripe ? between(2, 3) : 1);
     return ripe ? [{ id: BLOCK.WHEAT.id, count: 1 }, { id: BLOCK.WHEAT_SEEDS.id, count: between(1, 2) }] : one(BLOCK.WHEAT_SEEDS.id);
   }
+  // Taking a train or wagon off the line takes the piece of rail under it too.
+  if (b.cart || b.parked?.type === 'train') return [...one(canonicalId(id)), ...one(BLOCK.RAIL.id)];
   if (id === BLOCK.STONE.id) return one(BLOCK.COBBLE.id);
   if (id === BLOCK.FARMLAND.id) return one(BLOCK.DIRT.id);
-  if (id === BLOCK.REDSTONE_ORE.id) return one(BLOCK.WIRE.id, between(3, 5));
+  if (id === BLOCK.SIGNAL_ORE.id) return one(BLOCK.WIRE.id, between(3, 5));
   if (id === BLOCK.LEAVES.id) {
     const out = [{ id, count: 1 }];
     if (random() < 0.15) out.push({ id: BLOCK.APPLE.id, count: 1 });
@@ -745,7 +864,7 @@ export function getBlockColor(blockId, face) {
 // AI). Hostile mobs additionally carry attackDamage/attackRange/aggroRange/
 // chaseSpeed and only spawn at night (see MobManager.spawnOne in mobs.js
 // and the equivalent server/index.js logic) - a real "danger at night"
-// loop was one of the biggest gaps versus actual Minecraft.
+// loop was one of the biggest gaps in play.
 const RAW_MEAT_LOOT = { id: BLOCK.RAW_MEAT.id, min: 1, max: 2 };
 
 // `loot` is always an array of {id, min, max} entries now (even for a
@@ -758,6 +877,7 @@ export const MOB_TYPES = {
   COW:     { id: 'cow',     name: 'Cow',     colors: { body: 0x6a4a32, head: 0x4a3322, leg: 0x5a3f2c, spot: 0xeeeedd }, maxHealth: 10, loot: [RAW_MEAT_LOOT, { id: BLOCK.LEATHER.id, min: 0, max: 2 }] },
   SHEEP:   { id: 'sheep',   name: 'Sheep',   colors: { body: 0xeeeef0, head: 0xd6d2c8, leg: 0xb8b4aa }, maxHealth: 8, loot: [RAW_MEAT_LOOT, { id: BLOCK.WOOL.id, min: 1, max: 2 }] },
   CHICKEN: { id: 'chicken', name: 'Chicken', colors: { body: 0xfaf3e0, head: 0xfafafa, beak: 0xff9a00, leg: 0xff9a00 }, maxHealth: 4, loot: [{ id: BLOCK.RAW_MEAT.id, min: 1, max: 1 }] },
+  DOG:     { id: 'dog',     name: 'Dog',     colors: { body: 0xb98a5a, head: 0xc9996a, leg: 0x9a7048, ear: 0x6a4528 }, maxHealth: 20, pet: true },
   FOXFLY:  { id: 'foxfly',  name: 'Emberfox', colors: { body: 0xff7a2c, head: 0xff9a4a, leg: 0xb84a1a, glow: 0xffe066 }, maxHealth: 6 },
   WRAITH:  {
     id: 'wraith', name: 'Wraith',
@@ -778,7 +898,7 @@ export const MOB_TYPES = {
 // A villager's profession decides its robe/hat color and what it trades.
 // Trades are direct item-for-item barter (no currency item exists in this
 // game) - each is a flat { give, get } pair, always available, not the
-// escalating-price-per-use system real Minecraft has. Picked randomly per
+// escalating-price-per-use system some games have. Picked randomly per
 // villager at spawn time (see MobManager.spawnVillager).
 export const VILLAGER_PROFESSIONS = {
   FARMER: {

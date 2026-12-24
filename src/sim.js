@@ -1,5 +1,5 @@
 // World rules that play out over blocks: things falling off their support, the
-// two halves of a door, redstone, crops and TNT. Pure logic - no THREE, no DOM.
+// two halves of a door, circuit, crops and TNT. Pure logic - no THREE, no DOM.
 // The game server runs it in multiplayer (gameRoom.js), the client runs the
 // same code in solo play (creation.js), so both behave identically.
 //
@@ -10,7 +10,7 @@
 // Everything that happened is collected and read with flush().
 import {
   BLOCK, BED_BASE, FLOW_BASE, FALLING_WATER, getBlock, getDrops, isSturdy, isSolid, isWater, isFlowing, doorId, DIRS, CROP_BASE,
-  PISTON_DIRS, REDSTONE_WALL_BASE, pistonId, pistonHeadId, repeaterId, isPushable,
+  PISTON_DIRS, SIGNAL_WALL_BASE, pistonId, pistonHeadId, repeaterId, isPushable, cartId, nextRail,
 } from './blocks.js';
 import { CHUNK_HEIGHT } from './chunkConsts.js';
 import { stepIndustry, switchedOff, isIndustry, CONTAINER_SLOTS, CRANK_SECONDS } from './industry.js';
@@ -30,6 +30,7 @@ const GROW_TICK = 2;
 const GROW_CHANCE = 0.05;    // per GROW_TICK; about 40 s per stage on dry farmland
 const NEIGHBOURS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const CART_DELAY = 0.25;     // a wagon goes one cell per step
 const WATER_DELAY = 0.25;    // water creeps one cell per step
 const FALL_DELAY = 0.1;
 const MAX_JOBS_PER_TICK = 300;
@@ -42,8 +43,8 @@ for (const [dx, , dz] of DIRS) for (const dy of [0, 1, -1]) WIRE_STEPS.push([dx,
 const key = (x, y, z) => `${x},${y},${z}`;
 const def = (id) => getBlock(id);
 const isWire = (id) => def(id)?.wire === true;
-const isRedstone = (id) => { const b = def(id); return !!b && (!!b.redstone || !!b.door || !!b.openable); };
-const isSignal = (id) => { const b = def(id); return b?.wire === true || b?.redstone === 'source' || !!b?.repeater; };
+const isCircuit = (id) => { const b = def(id); return !!b && (!!b.circuit || !!b.door || !!b.openable); };
+const isSignal = (id) => { const b = def(id); return b?.wire === true || b?.circuit === 'source' || !!b?.repeater; };
 // What a piston may push into: empty space, water, and small things that break off.
 const givesWay = (id) => {
   if (id === BLOCK.AIR.id) return true;
@@ -63,8 +64,9 @@ export class Sim {
     // What containers hold. The host passes its own store; alone, the rules keep one.
     const slots = new Map();
     this.getSlots = getSlots || ((x, y, z) => slots.get(key(x, y, z))?.slice() || new Array(CONTAINER_SLOTS).fill(null));
-    this.setSlots = setSlots || ((x, y, z, list) => { slots.set(key(x, y, z), list.slice()); });
+    this.setSlots = setSlots || ((x, y, z, list) => { if (list) slots.set(key(x, y, z), list.slice()); else slots.delete(key(x, y, z)); });
     this.industry = new Map(); // machines, generators and devices: key -> [x, y, z]
+    this.depots = new Map();   // village depots players have placed: key -> [x, y, z]
     this.progress = new Map();
     this.fuel = new Map();     // coal engines: seconds of burning left
     this.industryClock = 0;
@@ -82,6 +84,7 @@ export class Sim {
     this.fires = new Map();   // key -> { pos, age, life }
     this.saplings = new Map();
     this.fireClock = 0;
+    this.raining = false;      // set by the host (weather.js)
     this.recheck = new Map(); // delayed parts to look at again (after loading a world)
     this.out = { changes: [], drops: [], explosions: [] };
   }
@@ -154,8 +157,10 @@ export class Sim {
     const b = def(id);
     if (isIndustry(id)) this.industry.set(k, [x, y, z]);
     else { this.industry.delete(k); this.progress.delete(k); this.fuel.delete(k); }
+    if (id === BLOCK.DEPOT.id) this.depots.set(k, [x, y, z]); else this.depots.delete(k);
     if (isGravityBlock(id)) this.schedule('fall', x, y, z, FALL_DELAY);
     if (isFlowing(id)) this.schedule('water', x, y, z, WATER_DELAY);
+    if (b?.cart?.moving) this.schedule('cart', x, y, z, CART_DELAY);
     if (id === BLOCK.DIRT.id) this.schedule('grass', x, y, z, 5 + this.random() * 25);
     if (id === BLOCK.FARMLAND.id) this.schedule('dry', x, y, z, 60 + this.random() * 60);
     if (id === BLOCK.FIRE.id) {
@@ -170,7 +175,7 @@ export class Sim {
     } else if (id === BLOCK.TNT_PRIMED.id) {
       if (!this.timers.has(k)) this.timers.set(k, { pos: [x, y, z], left: FUSE_SECONDS, kind: 'tnt' });
     } else if (this.timers.get(k)?.kind !== 'part') this.timers.delete(k);
-    if (b?.redstoneTorch || b?.repeater || b?.piston) this.recheck.set(k, [x, y, z]);
+    if (b?.signalTorch || b?.repeater || b?.piston) this.recheck.set(k, [x, y, z]);
   }
 
   /** Call after a block was changed by someone else (a player's own edit). */
@@ -220,9 +225,9 @@ export class Sim {
 
     this.checkSupport(x, y, z);
 
-    if (isRedstone(oldId) || isRedstone(id) || NEIGHBOURS.some(([dx, dy, dz]) => isRedstone(this.get(x + dx, y + dy, z + dz)))) {
+    if (isCircuit(oldId) || isCircuit(id) || NEIGHBOURS.some(([dx, dy, dz]) => isCircuit(this.get(x + dx, y + dy, z + dz)))) {
       // A wire or power source that was just removed still matters to a door beside it.
-      this.updateRedstone(x, y, z, isSignal(oldId) && !isSignal(id));
+      this.updateCircuit(x, y, z, isSignal(oldId) && !isSignal(id));
     }
   }
 
@@ -258,6 +263,7 @@ export class Sim {
     const b = def(id);
     if (!b) return false;
     if (b.sapling) return this.random() < 0.45 && this.growTree(x, y, z);
+    if (b.cart) return this.sendCart(x, y, z);
     if (b.door) {
       this.setDoor(x, y, z, !b.door.open);
       return true;
@@ -276,7 +282,7 @@ export class Sim {
     else if (id === BLOCK.LEVER_ON.id) next = BLOCK.LEVER.id;
     else if (id === BLOCK.BUTTON.id) next = BLOCK.BUTTON_ON.id;
     if (next === null || !this.set(x, y, z, next)) return false;
-    this.updateRedstone(x, y, z);
+    this.updateCircuit(x, y, z);
     return true;
   }
 
@@ -301,7 +307,7 @@ export class Sim {
     return true;
   }
 
-  // ---- redstone -------------------------------------------------------------
+  // ---- circuit -------------------------------------------------------------
   // A change is followed only as far as it reaches: along the wires it touches,
   // then to the parts beside them. Torches, repeaters and pistons answer after a
   // delay, which carries a signal on through a circuit of any size.
@@ -317,8 +323,8 @@ export class Sim {
       const [fx, , fz] = DIRS[b.repeater.facing];
       return dx === fx && dy === 0 && dz === fz; // only out of the front
     }
-    if (b.redstone !== 'source') return false;
-    if (b.redstoneTorch) {
+    if (b.circuit !== 'source') return false;
+    if (b.signalTorch) {
       // A torch does not power the block it is fixed to.
       if (b.attach === undefined) return dy !== -1;
       const [ax, , az] = DIRS[b.attach];
@@ -343,8 +349,8 @@ export class Sim {
       const b = def(this.get(...n));
       if (!b?.on || b.wire || !this.emits(n, [x, y, z])) return false;
       if (b.repeater) return true;
-      if (b.redstoneTorch) return dy === -1; // a torch drives the block above it
-      return dy === 1 && b.id !== BLOCK.REDSTONE_BLOCK.id; // a lever, button or plate drives the block under it
+      if (b.signalTorch) return dy === -1; // a torch drives the block above it
+      return dy === 1 && b.id !== BLOCK.SIGNAL_BLOCK.id; // a lever, button or plate drives the block under it
     });
   }
 
@@ -362,7 +368,7 @@ export class Sim {
     return out;
   }
 
-  updateRedstone(x, y, z, lost = false) {
+  updateCircuit(x, y, z, lost = false) {
     const wires = new Map();
     const queue = [];
     const add = (px, py, pz) => {
@@ -416,7 +422,7 @@ export class Sim {
     const parts = new Map();
     const look = (px, py, pz) => {
       const b = def(this.get(px, py, pz));
-      if (b && (b.redstone && !b.wire || b.door || b.openable)) parts.set(key(px, py, pz), [px, py, pz]);
+      if (b && (b.circuit && !b.wire || b.door || b.openable)) parts.set(key(px, py, pz), [px, py, pz]);
     };
     for (const [px, py, pz] of changed) {
       look(px, py, pz);
@@ -432,7 +438,7 @@ export class Sim {
     for (const [px, py, pz] of parts.values()) this.react(px, py, pz, lostAt, doors);
   }
 
-  // Is redstone touching this cell (or was, until the change at `lostAt`)?
+  // Is circuit touching this cell (or was, until the change at `lostAt`)?
   touched(x, y, z, lostAt) {
     return NEIGHBOURS.some(([dx, dy, dz]) => {
       const n = [x + dx, y + dy, z + dz];
@@ -442,7 +448,7 @@ export class Sim {
         const [fx, , fz] = DIRS[b.repeater.facing];
         return n[0] + fx === x && n[1] === y && n[2] + fz === z;
       }
-      return b?.wire === true || b?.redstone === 'source';
+      return b?.wire === true || b?.circuit === 'source';
     });
   }
 
@@ -455,19 +461,19 @@ export class Sim {
     } else if (id === BLOCK.TNT.id) {
       if (this.powered(x, y, z)) this.ignite(x, y, z);
     } else if (b.openable) {
-      // Gates and trapdoors obey redstone the same way doors do.
+      // Gates and trapdoors obey circuit the same way doors do.
       if (this.touched(x, y, z, lostAt) && this.powered(x, y, z) !== b.open) this.set(x, y, z, b.toggle);
     } else if (b.door) {
       const bottom = b.door.top ? y - 1 : y;
       const dk = key(x, bottom, z);
       if (doors.has(dk)) return;
       doors.add(dk);
-      // Only doors that redstone actually touches obey it; others stay as the
+      // Only doors that circuit actually touches obey it; others stay as the
       // player left them.
       if (!this.touched(x, bottom, z, lostAt) && !this.touched(x, bottom + 1, z, lostAt)) return;
       const open = this.powered(x, bottom, z) || this.powered(x, bottom + 1, z);
       if (open !== b.door.open) this.setDoor(x, y, z, open);
-    } else if (b.redstoneTorch || b.repeater || b.piston) {
+    } else if (b.signalTorch || b.repeater || b.piston) {
       const k = key(x, y, z);
       const on = this.wanted(x, y, z);
       if (on === null || this.timers.has(k)) return;
@@ -479,11 +485,11 @@ export class Sim {
   // The state a delayed part should change to, or null if it is already right.
   wanted(x, y, z) {
     const b = def(this.get(x, y, z));
-    if (b?.redstoneTorch) {
+    if (b?.signalTorch) {
       // An inverter: off while the block it is fixed to is powered.
       const [ax, , az] = b.attach === undefined ? [0, 0, 0] : DIRS[b.attach];
       const on = !this.powered(x + ax, b.attach === undefined ? y - 1 : y, z + az, [x, y, z]);
-      return on === b.on ? null : on;
+      return on === !!b.on ? null : on; // a standing torch that is off has no `on` at all
     }
     if (b?.repeater) {
       const f = b.repeater.facing;
@@ -511,16 +517,16 @@ export class Sim {
   switchPart(x, y, z, on) {
     const id = this.get(x, y, z);
     const b = def(id);
-    if (b?.redstoneTorch) {
+    if (b?.signalTorch) {
       let next;
-      if (b.attach === undefined) next = on ? BLOCK.REDSTONE_TORCH.id : BLOCK.REDSTONE_TORCH_OFF.id;
-      else next = REDSTONE_WALL_BASE + b.attach * 2 + (on ? 0 : 1);
+      if (b.attach === undefined) next = on ? BLOCK.SIGNAL_TORCH.id : BLOCK.SIGNAL_TORCH_OFF.id;
+      else next = SIGNAL_WALL_BASE + b.attach * 2 + (on ? 0 : 1);
       if (next === id || !this.set(x, y, z, next)) return;
-      this.updateRedstone(x, y, z);
+      this.updateCircuit(x, y, z);
     } else if (b?.repeater) {
       const next = repeaterId(b.repeater.facing, b.repeater.delay, on);
       if (next === id || !this.set(x, y, z, next)) return;
-      this.updateRedstone(x, y, z);
+      this.updateCircuit(x, y, z);
     } else if (b?.piston) {
       this.movePiston(x, y, z, on);
     }
@@ -593,7 +599,7 @@ export class Sim {
       const id = this.get(x, y, z);
       if (t.kind === 'button' && id === BLOCK.BUTTON_ON.id) {
         this.set(x, y, z, BLOCK.BUTTON.id);
-        this.updateRedstone(x, y, z);
+        this.updateCircuit(x, y, z);
       } else if (t.kind === 'crank' && id === BLOCK.HAND_CRANK_ON.id) {
         this.set(x, y, z, BLOCK.HAND_CRANK.id);
       } else if (t.kind === 'tnt' && id === BLOCK.TNT_PRIMED.id) {
@@ -620,7 +626,7 @@ export class Sim {
         const want = held > 0 ? BLOCK.PLATE_ON.id : BLOCK.PLATE.id;
         if (id === want || (id !== BLOCK.PLATE.id && id !== BLOCK.PLATE_ON.id)) continue;
         this.set(x, y, z, want);
-        this.updateRedstone(x, y, z);
+        this.updateCircuit(x, y, z);
       }
     }
 
@@ -634,7 +640,9 @@ export class Sim {
       if (!this.isLoaded(x, z)) continue;
       const crop = def(this.get(x, y, z))?.crop;
       if (!crop) { this.crops.delete(k); continue; }
-      const chance = this.nearWater(x, y - 1, z) ? GROW_CHANCE * 2 : GROW_CHANCE;
+      // Rain on the field does even more than a ditch beside it.
+      const wet = this.raining && this.openSky(x, y, z) ? 3 : this.nearWater(x, y - 1, z) ? 2 : 1;
+      const chance = GROW_CHANCE * wet;
       if (this.random() < chance) this.set(x, y, z, CROP_BASE[crop.kind] + crop.stage + 1);
     }
   }
@@ -651,10 +659,79 @@ export class Sim {
       if (!this.isLoaded(x, z)) continue;
       if (job.kind === 'fall') this.fall(x, y, z);
       else if (job.kind === 'water') this.flow(x, y, z);
+      else if (job.kind === 'cart') this.moveCart(x, y, z);
       else if (job.kind === 'decay') this.decay(x, y, z);
       else if (job.kind === 'grass') this.spreadGrass(x, y, z);
       else if (job.kind === 'dry') this.dryOut(x, y, z);
     }
+  }
+
+  // ---- freight ---------------------------------------------------------------
+  // A wagon is a container that runs along the line until it ends, then empties
+  // itself into a chest beside it. Sent again, it goes back.
+
+  /** Sends a standing wagon off, or stops a moving one. */
+  sendCart(x, y, z) {
+    const cart = def(this.get(x, y, z))?.cart;
+    if (!cart) return false;
+    if (cart.moving) return this.set(x, y, z, cartId(cart.facing, false));
+    const get = (a, b, c) => this.get(a, b, c);
+    // Onwards if the line goes on, otherwise back the way it came.
+    const way = nextRail(get, x, y, z, cart.facing) || nextRail(get, x, y, z, (cart.facing + 2) % 4);
+    if (!way) return false;
+    return this.set(x, y, z, cartId(way.dir, true));
+  }
+
+  moveCart(x, y, z) {
+    const cart = def(this.get(x, y, z))?.cart;
+    if (!cart?.moving) return;
+    const next = nextRail((a, b, c) => this.get(a, b, c), x, y, z, cart.facing);
+    if (!next) {
+      this.set(x, y, z, cartId(cart.facing, false));
+      this.unloadCart(x, y, z);
+      return;
+    }
+    if (!this.isLoaded(next.x, next.z)) { this.schedule('cart', x, y, z, CART_DELAY); return; }
+    const load = this.getSlots(x, y, z);
+    this.setSlots(next.x, next.y, next.z, load);
+    if (!this.set(next.x, next.y, next.z, cartId(next.dir, true))) return;
+    this.setSlots(x, y, z, null); // emptied first, or the old cell would spill it
+    this.set(x, y, z, BLOCK.RAIL.id);
+  }
+
+  // At the end of the line: into the first chest or depot beside the wagon.
+  unloadCart(x, y, z) {
+    for (const [dx, dz] of SIDES) {
+      for (const dy of [0, 1]) {
+        const at = [x + dx, y + dy, z + dz];
+        const there = this.get(...at);
+        if (there !== BLOCK.CHEST.id && there !== BLOCK.DEPOT.id) continue;
+        const load = this.getSlots(x, y, z), store = this.getSlots(...at);
+        for (let i = 0; i < load.length; i++) {
+          let item = load[i] && { ...load[i] };
+          if (!item) continue;
+          for (let j = 0; j < store.length && item.count > 0; j++) {
+            const s = store[j];
+            if (!s || s.id !== item.id || s.count >= 64) continue;
+            const n = Math.min(item.count, 64 - s.count);
+            store[j] = { id: s.id, count: s.count + n };
+            item.count -= n;
+          }
+          const free = item.count > 0 ? store.findIndex((s) => !s) : -1;
+          if (free >= 0) { store[free] = item; item = null; }
+          load[i] = item && item.count > 0 ? item : null;
+        }
+        this.setSlots(...at, store);
+        this.setSlots(x, y, z, load);
+        return;
+      }
+    }
+  }
+
+  // Nothing above but air or leaves: rain reaches it.
+  openSky(x, y, z) {
+    for (let h = y + 1; h < CHUNK_HEIGHT; h++) if (this.get(x, h, z) !== BLOCK.AIR.id) return false;
+    return true;
   }
 
   // Sand and gravel drop one cell at a time.
@@ -721,8 +798,9 @@ export class Sim {
       const flammable = around.filter(([a, b, c]) => def(this.get(a, b, c))?.flammable);
       for (const [a, b, c] of around) if (this.get(a, b, c) === BLOCK.TNT.id) this.ignite(a, b, c);
       fire.age += FIRE_TICK;
-      // Water puts it out; so does having nothing to burn or stand on.
+      // Water and rain put it out; so does having nothing to burn or stand on.
       const out = around.some(([a, b, c]) => isWater(this.get(a, b, c))) || fire.age > fire.life
+        || (this.raining && this.openSky(x, y, z))
         || (!flammable.length && !isSolid(this.get(x, y - 1, z)));
       if (out) {
         if (this.set(x, y, z, BLOCK.AIR.id)) this.checkSupport(x, y, z);

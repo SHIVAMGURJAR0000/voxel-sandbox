@@ -8,12 +8,15 @@
 // only, never meshing/rendering) so height/collision checks agree with what
 // clients generate from the same seed.
 import { World, CHUNK_SIZE, CHUNK_HEIGHT, WORLD_SEED, ARENA_BX, ARENA_BZ } from '../src/world.js';
-import { BLOCK, getBlock, isSolid, isWater, blocksMob, MOB_TYPES, PARKED_BASE } from '../src/blocks.js';
+import { BLOCK, getBlock, isSolid, isWater, blocksMob, MOB_TYPES, PARKED_BASE, PAINTS } from '../src/blocks.js';
 import { cleanSignLines } from '../src/signText.js';
 import { Sim } from '../src/sim.js';
 import { isContainer, lostContainer } from '../src/industry.js';
 import { sanitizeInventory, sanitizeStack, swapStack } from '../src/inventory.js';
 import { canFeed, feed, stepBreeding, GROW_SECONDS, MAX_KEPT_ANIMALS } from '../src/animals.js';
+import { createWeather, stepWeather } from '../src/weather.js';
+import { VillageOrders } from '../src/orders.js';
+import { petStep, PET_FOOD, MAX_PETS, PET_DAMAGE, PET_BITE_SECONDS } from '../src/pets.js';
 import { Persistence } from './persistence.js';
 import { loadArcadeStats, saveArcadeStat, loadPlayerProfile, savePlayerProfile } from './db.js';
 import { LIMITS, TokenBucket, num } from './guard.js';
@@ -83,14 +86,15 @@ export class GameRoom {
     // Last known inventory per player key: a quick rejoin must not read the
     // database before the save made on disconnect has landed.
     this.inventories = new Map();
-    // Doors, redstone, crops, TNT and falling-off-support, run here for everyone.
+    // Doors, circuit, crops, TNT and falling-off-support, run here for everyone.
     this.sim = new Sim({
       getSlots: (x, y, z) => this.chests.get(`${x},${y},${z}`)?.slice() || new Array(CHEST_SLOTS).fill(null),
-      setSlots: (x, y, z, slots) => {
+      setSlots: (x, y, z, slots) => { // null: the container is gone (a wagon moved on)
         const key = `${x},${y},${z}`;
-        if (!this.chests.has(key) && this.chests.size >= MAX_CHESTS) return;
+        if (slots && !this.chests.has(key) && this.chests.size >= MAX_CHESTS) return;
         this.setChest(key, slots);
-        for (const [client, p] of this.players) if (p.chest === key) this.send(client, { type: 'chestData', x, y, z, slots });
+        const shown = slots || new Array(CHEST_SLOTS).fill(null);
+        for (const [client, p] of this.players) if (p.chest === key) this.send(client, { type: 'chestData', x, y, z, slots: shown });
       },
       getBlock: (x, y, z) => this.blockAt(x, y, z),
       setBlock: (x, y, z, id) => {
@@ -113,6 +117,7 @@ export class GameRoom {
     this.mobs = new Map();
     this.worldTime = 0.25; // matches DayNight's initial "mid-morning" start value
     this.tickCounter = 0;
+    this.weather = createWeather();
     this.closed = false;
   }
 
@@ -122,6 +127,7 @@ export class GameRoom {
 
     // Landmarks first: players' edits to them are replayed on top.
     this.world.buildLandmarks();
+    this.orders = new VillageOrders(this.world.villages, this.persistence.state.get('orders'));
     this.arena = this.world.buildArcadeArena(ARENA_BX, ARENA_BZ);
 
     // Replay persisted edits into the in-memory World so height/collision
@@ -153,7 +159,10 @@ export class GameRoom {
     }
     for (const a of this.persistence.state.get('animals') || []) {
       if (MOB_TYPES[a.type] && this.mobs.size < MAX_KEPT_ANIMALS) {
-        this.addMob(a.type, a.x, a.y, a.z, { kept: true, baby: !!a.baby, growLeft: a.growLeft });
+        this.addMob(a.type, a.x, a.y, a.z, {
+          kept: true, baby: !!a.baby, growLeft: a.growLeft,
+          ...(typeof a.owner === 'string' ? { owner: a.owner, sitting: !!a.sitting } : {}),
+        });
       }
     }
     this.savedAnimals = JSON.stringify(this.keptAnimals());
@@ -272,7 +281,13 @@ export class GameRoom {
       // Only what others may see: not account ids, inventories or rate limiters.
       players: [...this.players.values()].filter((p) => p.id !== me.id)
         .map((p) => ({ id: p.id, username: p.username, skin: p.skin || null, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch })),
-      mobs: [...this.mobs.values()].map((m) => ({ id: m.id, mobType: m.type, x: m.x, y: m.y, z: m.z, yaw: m.yaw, baby: m.baby })),
+      // Who owns a dog stays here: each player only hears whether it is theirs.
+      mobs: [...this.mobs.values()].map((m) => ({
+        id: m.id, mobType: m.type, x: m.x, y: m.y, z: m.z, yaw: m.yaw, baby: m.baby,
+        ...(m.owner ? { tamed: true, mine: m.owner === me.key, sitting: !!m.sitting } : {}),
+      })),
+      raining: this.weather.raining,
+      orders: this.orderState(),
       // Survival rooms that are saved also remember what each player carries.
       saveInventory: this.persistent && mode !== 'arcade',
       inventory: me.inventory || null,
@@ -344,6 +359,22 @@ export class GameRoom {
       if (p.mode !== 'arcade' && d < bestDist) { best = ws; bestDist = d; }
     }
     return best;
+  }
+
+  orderState() {
+    return { levels: this.orders.levels, have: this.orders.have };
+  }
+
+  // Villages count their depots; everyone hears when that changes.
+  stepOrders(dt) {
+    for (const f of this.orders.step(dt, this.sim)) {
+      this.persistence.setState('orders', this.orders.levels);
+      this.broadcast({ type: 'chat', id: 0, username: 'World', text: `Village ${f.village + 1}: ${f.done}. The reward is in the depot.` });
+    }
+    const now = JSON.stringify(this.orderState());
+    if (now === this.sentOrders) return;
+    this.sentOrders = now;
+    this.broadcast({ type: 'orders', ...this.orderState() });
   }
 
   /** Sends out whatever the world rules changed. `ws` is who caused it, if anyone. */
@@ -483,7 +514,45 @@ export class GameRoom {
     const r = (v) => Math.round(v * 10) / 10;
     return [...this.mobs.values()].filter((m) => m.kept).map((m) => ({
       type: m.type, x: r(m.x), y: r(m.y), z: r(m.z), ...(m.baby ? { baby: true, growLeft: Math.ceil(m.growLeft) } : {}),
+      ...(m.owner ? { owner: m.owner, sitting: !!m.sitting } : {}),
     }));
+  }
+
+  // ---- dogs ----
+  // Everyone is told the dog is tame; only its owner is told it is theirs.
+  announcePet(m) {
+    for (const [client, p] of this.players) {
+      this.send(client, { type: 'mobTame', id: m.id, mine: m.owner === p.key, sitting: !!m.sitting });
+    }
+  }
+
+  handleTame(ws, me, m, itemId) {
+    if (m.owner || !PET_FOOD.includes(itemId) || me.mode === 'arcade') return;
+    if ([...this.mobs.values()].filter((o) => o.owner === me.key).length >= MAX_PETS) return;
+    m.owner = me.key;
+    m.kept = true;
+    this.send(ws, { type: 'fed', itemId });
+    this.announcePet(m);
+  }
+
+  // A tamed dog's turn: how it wants to move this tick.
+  tickPet(m, players, dtSec) {
+    const owner = players.find((p) => p.key === m.owner);
+    const foes = [...this.mobs.values()].filter((o) => o.hostile);
+    const step = petStep(m, owner, foes, m.sitting || !owner);
+    if (step.jumpTo) {
+      const { x, y, z } = step.jumpTo;
+      // Only onto ground: an owner in the air is waited for.
+      if (isSolid(this.blockAt(Math.floor(x), Math.floor(y) - 1, Math.floor(z))) && !this.mobCollidesAt(x, y, z)) Object.assign(m, { x, y, z, vy: 0 });
+    }
+    m.attackCooldownT = Math.max(0, m.attackCooldownT - dtSec);
+    const foe = step.foe;
+    if (foe && m.attackCooldownT <= 0 && this.mobs.has(foe.id)) {
+      m.attackCooldownT = PET_BITE_SECONDS;
+      foe.health -= PET_DAMAGE;
+      if (foe.health <= 0) this.killMob(foe.id, foe); else this.broadcast({ type: 'mobHurt', id: foe.id });
+    }
+    return step;
   }
 
   breed(dtSec) {
@@ -602,7 +671,11 @@ export class GameRoom {
       let vx, vz;
       let chasing = null;
 
-      if (m.hostile && playerList.length) {
+      if (m.owner) {
+        const step = this.tickPet(m, playerList, dtSec);
+        vx = step.vx; vz = step.vz;
+        if (vx || vz) m.yaw = Math.atan2(vx, vz);
+      } else if (m.hostile && playerList.length) {
         let nearest = null, nearestDist = Infinity;
         for (const p of playerList) {
           const d = Math.hypot(m.x - p.x, m.z - p.z);
@@ -611,7 +684,9 @@ export class GameRoom {
         if (nearest && nearestDist < (def.aggroRange || 14)) chasing = nearest;
       }
 
-      if (chasing) {
+      if (m.owner) {
+        // moved above
+      } else if (chasing) {
         let dx = chasing.x - m.x, dz = chasing.z - m.z;
         const len = Math.hypot(dx, dz) || 1;
         dx /= len; dz /= len;
@@ -714,6 +789,11 @@ export class GameRoom {
   /** Called every MOB_TICK_MS. Empty rooms only advance their clock (no mob simulation). */
   tick() {
     const dtSec = MOB_TICK_MS / 1000;
+    if (stepWeather(this.weather, dtSec)) {
+      this.broadcast({ type: 'weather', raining: this.weather.raining });
+      this.broadcast({ type: 'chat', id: 0, username: 'World', text: this.weather.raining ? 'It started to rain.' : 'The rain stopped.' });
+    }
+    this.sim.raining = this.weather.raining;
     this.worldTime = (this.worldTime + dtSec / DAY_LENGTH_S) % 1;
     this.tickCounter++;
     if (this.players.size === 0) return;
@@ -722,6 +802,7 @@ export class GameRoom {
     this.breed(dtSec);
     const feet = [...this.players.values()].filter((p) => p.mode !== 'arcade');
     this.sim.tick(dtSec, [...feet, ...this.mobs.values()]);
+    this.stepOrders(dtSec);
     this.flushSim();
     if (this.tickCounter % MOB_BROADCAST_EVERY === 0 && this.mobs.size > 0) {
       this.broadcast({
@@ -760,7 +841,13 @@ export class GameRoom {
       me.x = x; me.y = y; me.z = z; me.yaw = yaw; me.pitch = pitch;
       // What they are driving, so that others see it: only a known vehicle name.
       const ride = typeof msg.ride === 'string' && Object.hasOwn(PARKED_BASE, msg.ride) ? msg.ride : null;
-      this.broadcast({ type: 'playerUpdate', id: me.id, x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: me.pitch, ride }, ws);
+      // What is in their hand: a block or item number, nothing else.
+      const held = Number.isInteger(msg.held) && msg.held > 0 && msg.held < 65536 ? msg.held : 0;
+      const swing = msg.swing === true;
+      // Paint on the vehicle and a gesture (1 wave, 2 dance): small known numbers.
+      const paint = Number.isInteger(msg.paint) && msg.paint >= 0 && msg.paint < PAINTS.length ? msg.paint : null;
+      const emote = msg.emote === 1 || msg.emote === 2 ? msg.emote : 0;
+      this.broadcast({ type: 'playerUpdate', id: me.id, x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: me.pitch, ride, held, swing, paint, emote }, ws);
       return;
     }
 
@@ -818,11 +905,21 @@ export class GameRoom {
 
     if (msg.type === 'feedMob') {
       const m = this.mobs.get(Math.round(msg.mobId));
-      if (!m || !canFeed(m, msg.itemId) || Math.hypot(m.x - me.x, m.z - me.z) > 6) return;
+      if (!m || Math.hypot(m.x - me.x, m.z - me.z) > 6) return;
+      if (MOB_TYPES[m.type].pet) { this.handleTame(ws, me, m, msg.itemId); return; }
+      if (!canFeed(m, msg.itemId)) return;
       if (!m.kept && [...this.mobs.values()].filter((o) => o.kept).length >= MAX_KEPT_ANIMALS) return;
       feed(m);
       this.send(ws, { type: 'fed', itemId: msg.itemId });
       this.broadcast({ type: 'mobLove', id: m.id });
+      return;
+    }
+
+    if (msg.type === 'petSit') {
+      const m = this.mobs.get(Math.round(msg.mobId));
+      if (!m || m.owner !== me.key || Math.hypot(m.x - me.x, m.z - me.z) > 6) return;
+      m.sitting = !m.sitting;
+      this.announcePet(m);
       return;
     }
 
@@ -837,7 +934,7 @@ export class GameRoom {
     if (msg.type === 'mobAttack') {
       const mobId = Math.round(msg.mobId);
       const m = this.mobs.get(mobId);
-      if (!m) return; // already dead / despawned - client was mid-swing
+      if (!m || m.owner) return; // already gone (client was mid-swing), or somebody's dog
       const dist = Math.hypot(m.x - me.x, m.y + 0.9 - (me.y + 1.6), m.z - me.z);
       if (dist > 5) return; // generous melee-reach sanity check, not full anti-cheat
       if (!this.canHit(me, m)) return; // walls protect

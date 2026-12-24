@@ -120,7 +120,7 @@ export function lostContainer(old, id) {
 export function isContainer(id) {
   const b = getBlock(id);
   if (!b) return false;
-  return id === B.CHEST.id || !!b.machine || b.generator?.type === 'engine'
+  return id === B.CHEST.id || id === B.DEPOT.id || !!b.cart || !!b.machine || b.generator?.type === 'engine'
     || b.device?.type === 'drill' || b.device?.type === 'harvester';
 }
 

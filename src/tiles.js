@@ -1,4 +1,4 @@
-// Procedural art for the building, farming and redstone blocks and for the item
+// Procedural art for the building, farming and circuit blocks and for the item
 // icons. Browser only (draws on canvases); world.js adds these to the atlas.
 // Drawing is on a 16x16 grid whatever the tile size is.
 import { BLOCK } from './blocks.js';
@@ -57,6 +57,10 @@ export function* extraTiles(TILE, rng, getImage) {
     road: (r, c, rgb) => { grain(r, rgb, 16); r(7, 1, 2, 5, '#e8c440'); r(7, 10, 2, 5, '#e8c440'); },
     cable: (r, c) => { r(0, 0, 16, 16, '#2b2b2b'); r(2, 2, 12, 12, c); r(6, 6, 4, 4, '#2b2b2b'); },
     tv: (r, c) => { r(0, 0, 16, 16, '#3a3a3a'); r(1, 1, 14, 12, c); r(2, 2, 4, 2, '#333c55'); r(6, 14, 4, 2, '#222'); },
+  };
+  icons.train = (r, c) => {
+    r(2, 4, 8, 6, c); r(10, 2, 5, 8, c); r(11, 3, 3, 3, '#8fd3ff'); r(3, 1, 2, 3, '#333'); r(1, 10, 14, 2, '#333');
+    for (const x of [2, 6, 11]) r(x, 12, 3, 3, '#222');
   };
   icons.helicopter = (r) => {
     r(1, 2, 14, 1, '#9fb4c4'); r(8, 3, 1, 3, '#333'); r(5, 6, 7, 5, '#c0392b'); r(9, 7, 3, 3, '#8fd3ff');
@@ -127,7 +131,7 @@ export function* extraTiles(TILE, rng, getImage) {
       r(1, top + 5, 14, 1, '#3a2a18');
     }
   })];
-  yield ['glowstone', tile((r) => {
+  yield ['glow_crystal', tile((r) => {
     grain(r, 0xc89444, 40);
     for (let i = 0; i < 18; i++) r(Math.floor(rng() * 14), Math.floor(rng() * 14), 2, 2, i % 2 ? '#fff2b0' : '#ffd25a');
   })];
@@ -158,7 +162,7 @@ export function* extraTiles(TILE, rng, getImage) {
   yield ['tnt_side', tile(tntSide)];
   yield ['tnt_top', tile((r) => { grain(r, 0xc0392b, 22); frame(r, '#7a2018'); r(6, 6, 4, 4, '#ddd'); r(7, 7, 2, 2, '#222'); })];
   yield ['tnt_primed', tile((r, g) => { tntSide(r); g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillRect(0, 0, TILE, TILE); })];
-  yield ['redstone_ore', tile((r) => {
+  yield ['signal_ore', tile((r) => {
     grain(r, 0x808080, 20);
     for (const [x, y] of [[3, 3], [10, 2], [6, 8], [12, 10], [2, 12]]) { r(x, y, 2, 2, '#cc1111'); r(x + 1, y + 1, 1, 1, '#ff6655'); }
   })];
@@ -166,8 +170,8 @@ export function* extraTiles(TILE, rng, getImage) {
   yield ['red_flame', tile((r) => grain(r, 0xff3a22, 40))];
   yield ['torch', tile((r) => { grain(r, 0x7a5a30, 24); r(0, 6, 16, 3, '#ffc83c'); r(7, 7, 2, 1, '#fff6c0'); })];
   yield ['wall_torch', tile((r) => { grain(r, 0x7a5a30, 24); r(0, 0, 16, 6, '#ffc83c'); r(7, 4, 2, 1, '#fff6c0'); })];
-  yield ['redstone_torch', tile((r) => { grain(r, 0x7a5a30, 24); r(0, 6, 16, 3, '#ff3a22'); })];
-  yield ['redstone_torch_off', tile((r) => { grain(r, 0x7a5a30, 24); r(0, 6, 16, 3, '#4a0d0d'); })];
+  yield ['signal_torch', tile((r) => { grain(r, 0x7a5a30, 24); r(0, 6, 16, 3, '#ff3a22'); })];
+  yield ['signal_torch_off', tile((r) => { grain(r, 0x7a5a30, 24); r(0, 6, 16, 3, '#4a0d0d'); })];
   const door = (r) => {
     grain(r, 0xb08a4a, 18); frame(r, '#5a3f1c');
     r(2, 1, 1, 14, 'rgba(0,0,0,0.18)'); r(13, 1, 1, 14, 'rgba(0,0,0,0.18)');
@@ -260,15 +264,15 @@ export function* extraTiles(TILE, rng, getImage) {
   yield ['item_rifle', tile((r) => { r(1, 6, 14, 2, '#2a2a22'); r(1, 7, 5, 4, WOOD); r(7, 8, 2, 4, '#2a2a22'); r(8, 4, 4, 2, '#555'); })];
   yield ['item_door', tile((r) => { r(4, 1, 8, 14, '#b08a4a'); r(5, 3, 2, 3, '#bfe4ff'); r(9, 3, 2, 3, '#bfe4ff'); r(10, 9, 1, 2, '#333'); r(4, 14, 8, 1, '#5a3f1c'); })];
   yield ['item_torch', tile((r) => { r(7, 7, 2, 8, WOOD); r(6, 3, 4, 4, '#ffc83c'); r(7, 2, 2, 2, '#fff6c0'); })];
-  yield ['item_redstone_torch', tile((r) => { r(7, 7, 2, 8, WOOD); r(6, 3, 4, 4, '#ff3a22'); r(7, 4, 1, 1, '#ffb0a0'); })];
-  yield ['item_redstone', tile((r) => { r(4, 9, 8, 4, '#b01515'); r(6, 7, 5, 2, '#d62020'); r(3, 12, 10, 2, '#8a0f0f'); r(7, 8, 2, 2, '#ff6655'); })];
+  yield ['item_signal_torch', tile((r) => { r(7, 7, 2, 8, WOOD); r(6, 3, 4, 4, '#ff3a22'); r(7, 4, 1, 1, '#ffb0a0'); })];
+  yield ['item_signal', tile((r) => { r(4, 9, 8, 4, '#b01515'); r(6, 7, 5, 2, '#d62020'); r(3, 12, 10, 2, '#8a0f0f'); r(7, 8, 2, 2, '#ff6655'); })];
   yield ['item_lever', tile((r) => { r(3, 11, 10, 4, STONE); for (let i = 0; i < 8; i++) r(7 + i * 0.6, 10 - i, 2, 2, WOOD); })];
   yield ['item_button', tile((r) => { r(4, 6, 8, 5, STONE); r(4, 10, 8, 1, '#555'); r(5, 7, 4, 1, '#bbb'); })];
   yield ['item_plate', tile((r) => { r(1, 9, 14, 3, '#9d9d9d'); r(1, 11, 14, 1, '#666'); })];
   yield ['item_seeds', tile((r) => { for (const [x, y] of [[4, 5], [9, 4], [6, 9], [11, 10], [3, 11]]) { r(x, y, 2, 3, '#7a9a3a'); r(x, y, 1, 1, '#c2d86a'); } })];
   yield ['repeater_off', tile((r) => { grain(r, 0x9d9d9d, 8); r(7, 2, 2, 12, '#5a0d0d'); r(5, 3, 6, 2, '#5a0d0d'); })];
   yield ['repeater_on', tile((r) => { grain(r, 0x9d9d9d, 8); r(7, 2, 2, 12, '#ff3a22'); r(5, 3, 6, 2, '#ff3a22'); })];
-  yield ['redstone_block', tile((r) => { grain(r, 0xb01515, 22); frame(r, '#7a0c0c'); })];
+  yield ['signal_block', tile((r) => { grain(r, 0xb01515, 22); frame(r, '#7a0c0c'); })];
   yield ['piston_face', tile((r) => { grain(r, 0xa8884a, 12); frame(r, '#6b552a'); r(2, 2, 2, 2, '#555'); r(12, 12, 2, 2, '#555'); r(12, 2, 2, 2, '#555'); r(2, 12, 2, 2, '#555'); })];
   yield ['piston_sticky', tile((r) => { grain(r, 0xa8884a, 12); frame(r, '#6b552a'); r(3, 3, 10, 10, '#6f9a3a'); r(5, 5, 4, 3, '#8fbe55'); })];
   yield ['piston_side', tile((r) => { grain(r, 0x777777, 14); r(0, 0, 16, 4, '#a8884a'); r(0, 4, 16, 1, '#555'); r(6, 6, 4, 8, '#999'); })];
@@ -281,6 +285,22 @@ export function* extraTiles(TILE, rng, getImage) {
   yield ['item_bread', tile((r) => { r(2, 7, 12, 6, '#c88a3c'); r(3, 6, 10, 1, '#c88a3c'); for (const x of [4, 7, 10]) r(x, 7, 2, 3, '#e8b868'); r(2, 12, 12, 1, '#8a5a20'); })];
   yield ['item_bone_meal', tile((r) => { r(4, 10, 8, 3, '#eeeedc'); r(5, 8, 6, 2, '#f8f8ec'); r(7, 6, 3, 2, '#fff'); r(3, 12, 10, 1, '#c8c8b4'); })];
 
+  // ---- fishing, paint, railway ----
+  yield ['item_rod', tile((r) => { for (let i = 0; i < 12; i++) r(2 + i, 13 - i, 2, 1, WOOD); r(13, 3, 1, 5, '#ddd'); r(13, 8, 1, 1, '#d63031'); })];
+  const fish = (body, fin) => (r) => { r(4, 5, 8, 6, body); r(3, 6, 10, 4, body); r(12, 4, 3, 3, fin); r(12, 9, 3, 3, fin); r(5, 7, 1, 1, '#111'); r(7, 4, 3, 1, fin); r(5, 10, 6, 1, 'rgba(255,255,255,0.35)'); };
+  yield ['item_fish', tile(fish('#6fa8c8', '#3f7898'))];
+  yield ['item_cooked_fish', tile(fish('#c88a4a', '#8a5a2a'))];
+  const PAINT_COLORS = [0xc0392b, 0xe5c23a, 0x3f8a3a, 0x2e5fbf, 0x2a2a2e, 0xeeeeee];
+  for (let i = 0; i < PAINT_COLORS.length; i++) {
+    const c = hex(PAINT_COLORS[i]);
+    yield [`item_paint_${i}`, tile((r) => { r(3, 6, 10, 9, '#8a8a8a'); r(4, 7, 8, 7, '#c9d2da'); r(4, 4, 8, 3, c); r(3, 5, 10, 1, '#666'); r(5, 8, 6, 4, c); r(10, 7, 2, 3, c); })];
+    yield [`paint_${i}`, tile((r) => { grain(r, PAINT_COLORS[i], 12); for (const y of [0, 5, 10]) r(0, y, 16, 1, 'rgba(0,0,0,0.18)'); })];
+  }
+  yield ['rail_wood', tile((r) => { grain(r, 0x6f4e2e, 22); })];
+  yield ['rail_steel', tile((r) => { grain(r, 0x9fb4c4, 16); })];
+  yield ['item_rail', tile((r) => { for (const y of [2, 6, 10, 14]) r(2, y, 12, 1, '#8a5a2b'); r(4, 0, 2, 16, '#9fb4c4'); r(10, 0, 2, 16, '#9fb4c4'); })];
+  yield ['item_cart', tile((r) => { r(2, 5, 12, 6, PLANK); r(2, 5, 12, 1, WOOD); r(5, 5, 1, 6, WOOD); r(10, 5, 1, 6, WOOD); r(1, 11, 14, 1, '#333'); r(3, 12, 3, 3, '#222'); r(10, 12, 3, 3, '#222'); })];
+
   // Slab and stairs icons are cut out of the material's own tile.
   for (const material of ['planks', 'cobble', 'stone_bricks', 'sandstone']) {
     const image = getImage(material);
@@ -291,4 +311,12 @@ export function* extraTiles(TILE, rng, getImage) {
       r(8, 0, 8, 1, 'rgba(255,255,255,0.35)'); r(0, 8, 8, 1, 'rgba(255,255,255,0.35)');
     })];
   }
+
+  // Newest last: every tile takes its grain from one random sequence, so adding
+  // in the middle would change the look of all the tiles after it.
+  yield ['depot_top', tile((r) => { grain(r, 0x9a7a3a, 18); frame(r, '#3a2a10'); r(3, 7, 10, 2, '#2f8fa0'); r(7, 3, 2, 10, '#2f8fa0'); })];
+  yield ['depot_side', tile((r) => {
+    grain(r, 0x9a7a3a, 18); frame(r, '#3a2a10'); r(3, 3, 10, 8, '#2f8fa0'); r(4, 4, 8, 6, '#e8f6f8');
+    r(7, 5, 2, 3, '#2f6f80'); r(7, 9, 2, 1, '#2f6f80');
+  })];
 }

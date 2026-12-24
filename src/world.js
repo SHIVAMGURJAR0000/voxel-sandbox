@@ -825,7 +825,7 @@ export function buildTextureAtlas() {
   // THREE.MeshPhongMaterial's bumpMap turns that painted-on brightness into
   // actual per-pixel surface-normal perturbation, so light and shadow catch
   // the grain/bevel/mortar as if it were real geometry, not just a flat
-  // texture. This is the same trick real Minecraft shader packs use (they
+  // texture. This is the same trick voxel shader packs use (they
   // don't model individual blades of grass either) - no new geometry, no
   // new authored data, just reusing the color atlas's own brightness as a
   // heightmap.
@@ -909,7 +909,7 @@ export function getTileUVByName(name) {
 // multiplier (relative to the Plains grass color the tile art was drawn
 // against) once, then apply it as a vertex-color tint on grass tops and
 // leaves during mesh building so forests/deserts/snow read as visually
-// distinct, the way Minecraft's biome color map works.
+// distinct, the way a biome color map works.
 const REFERENCE_GRASS = BIOME_INFO[BIOMES.PLAINS].grass;
 function hexToRGB(hex) {
   return [((hex >> 16) & 0xff) / 255, ((hex >> 8) & 0xff) / 255, (hex & 0xff) / 255];
@@ -925,7 +925,7 @@ const BIOME_GRASS_TINT = {};
 }
 const NO_TINT = [1, 1, 1];
 
-// Torch/lamp/glowstone light: the mesher stores it per vertex, and it glows
+// Torch/lamp/glow crystal light: the mesher stores it per vertex, and it glows
 // through the material's emissive term so it shows at night too.
 function addBlockLight(shader) {
   shader.vertexShader = `
@@ -1221,7 +1221,7 @@ export class World {
               if (y < 12 && oreRoll > 0.78) blockId = BLOCK.DIAMOND.id;
               else if (y < 22 && oreRoll > 0.74) blockId = BLOCK.GOLD.id;
               else if (y < 36 && oreRoll > 0.70) blockId = BLOCK.IRON.id;
-              else if (y < 20 && oreRoll > 0.67) blockId = BLOCK.REDSTONE_ORE.id;
+              else if (y < 20 && oreRoll > 0.67) blockId = BLOCK.SIGNAL_ORE.id;
               else if (oreRoll > 0.64) blockId = BLOCK.COAL.id;
               else blockId = BLOCK.STONE.id;
               // Copper and limestone have their own noise, so the other ores stay put.
@@ -1234,7 +1234,7 @@ export class World {
               if (oreRoll > 0.92 && y < h - 8) blockId = BLOCK.GRAVEL.id;
               if (oreRoll < 0.08 && y < h - 6 && (biome === BIOMES.BEACH || biome === BIOMES.OCEAN)) blockId = BLOCK.CLAY.id;
               // Carve caves through the stone/ore layer with 3D noise, same
-              // way Minecraft cuts tunnels through anything underground.
+              // way tunnels cut through anything underground.
               if (y >= caveCarveMinY) {
                 const caveVal = fbm3(this.caveNoise, wx * 0.045, y * 0.08, wz * 0.045, 3, 2.0, 0.5);
                 if (caveVal > 0.66) blockId = BLOCK.AIR.id;
@@ -1677,7 +1677,7 @@ export class World {
 
   // A real curved dome, built from an ellipsoid equation instead of a
   // hand-tuned per-layer radius lookup table. Each horizontal slice's radius
-  // follows sqrt(1 - t^2) (a genuine circular cross-section, Minecraft-style
+  // follows sqrt(1 - t^2) (a genuine circular cross-section, voxel-style
   // rasterized), so the silhouette is smoothly curved and looks right at any
   // size - a bigger dome just resolves the same curve with more voxels.
   //
@@ -1751,9 +1751,9 @@ export class World {
       for (let dz = -1; dz <= 2; dz++) this.ensureChunk(cx + dx, cz + dz);
     }
     this.buildTajMahal(tx, tz);
-    VILLAGE_TARGETS.forEach(([x, z], i) => {
+    this.villages = VILLAGE_TARGETS.map(([x, z], i) => {
       const site = this.findVillageSite(x, z);
-      this.buildVillage(site.x, site.z, VILLAGE_SEED + i);
+      return this.buildVillage(site.x, site.z, VILLAGE_SEED + i);
     });
   }
 
@@ -2110,7 +2110,7 @@ export class World {
   // A simple gable/pitched roof: each layer shrinks the depth (z) span by 1
   // on both ends while keeping the full width, so the profile tapers to a
   // ridge line - the same silhouette a player builds by hand with a
-  // triangular roof in vanilla Minecraft.
+  // triangular roof in block games.
   _pitchedRoof(x0, z0, x1, z1, y0, id) {
     let zz0 = z0, zz1 = z1, y = y0;
     while (zz0 <= zz1) {
@@ -2188,7 +2188,7 @@ export class World {
   }
 
   // A cobblestone well with a water basin and a log-post/plank canopy -
-  // the classic Minecraft village centerpiece.
+  // the village centrepiece.
   buildWell(bx, bz) {
     const CB = BLOCK.COBBLE.id;
     const LOG = BLOCK.WOOD.id;
@@ -2250,7 +2250,11 @@ export class World {
     // `houses` (door positions + floor height per house) lets main.js spawn
     // one villager per house right at its doorstep, instead of scattering
     // them randomly across the site where they might land outside any house.
-    return { centerX: wellX + 2, centerZ: wellZ + 2, baseY, bx, bz, size: SIZE, houses };
+    // Where this village takes deliveries: beside the well.
+    const depot = [wellX + 7, baseY, wellZ + 4];
+    this.setBlockAt(...depot, BLOCK.DEPOT.id);
+
+    return { centerX: wellX + 2, centerZ: wellZ + 2, baseY, bx, bz, size: SIZE, houses, depot };
   }
 
   // Ring-searches outward from (targetX,targetZ) for a village-sized patch of
@@ -2399,7 +2403,7 @@ export class GrassOverlay {
     const w = 0.7, h = 0.9;
     const u0 = uv ? uv.u0 : 0, v0 = uv ? uv.v0 : 0, u1 = uv ? uv.u1 : 1, v1 = uv ? uv.v1 : 1;
     // Two perpendicular vertical planes sharing a center line - the classic
-    // "X" cross-billboard real Minecraft itself uses for grass/flowers, so
+    // "X" cross-billboard block games use for grass/flowers, so
     // there's always a visible silhouette from every horizontal angle
     // without needing to bill-board face the camera every frame.
     const positions = [];

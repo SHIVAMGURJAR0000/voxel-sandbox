@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { createNoise2D, createRNG } from './rng.js';
-import { CHUNK_SIZE } from './world.js';
+import { createRNG } from './rng.js';
 
 // A simple day/night cycle that drives sky color, sun/moon light intensity
 // and color, and ambient light. Day length is in real-world seconds; default
@@ -26,7 +25,6 @@ function lerpColor(out, a, b, t) {
   out.b = lerp(a.b, b.b, t);
   return out;
 }
-const WHITE = new THREE.Color(0xffffff);
 
 // A real sky dome (a big sphere around the camera) instead of a single
 // flat scene.background color - this was the single biggest "toy-like"
@@ -36,6 +34,9 @@ const WHITE = new THREE.Color(0xffffff);
 // the existing sky/fog color stops as the two ends, so no new authored
 // data) plus a soft glow around the sun's actual position, the way real
 // atmospheric scattering brightens the sky near the sun.
+const DAY_TINT = new THREE.Color().setRGB(0.55, 0.78, 1);
+const DAY_CLOUD = new THREE.Color().setRGB(0.95, 0.95, 0.97);
+const NIGHT_CLOUD = new THREE.Color().setRGB(0.025, 0.03, 0.055);
 const SKY_VERTEX_SHADER = `
   varying vec3 vPos;
   void main() {
@@ -48,14 +49,69 @@ const SKY_FRAGMENT_SHADER = `
   uniform vec3 bottomColor;
   uniform vec3 sunDirection;
   uniform float sunIntensity;
+  uniform vec2 cloudAt;    // where the player is, so clouds pass overhead as they walk
+  uniform float cloudTime;
+  uniform vec3 cloudLight; // the sunlit side
+  uniform vec3 cloudShade; // the thick middle
+  uniform float overcast;  // 0 fair weather, 1 raining
+  uniform float flash;     // lightning
+  uniform float rainbow;   // how clearly one shows
+  uniform vec3 rainbowAxis; // the middle of its circle, below the horizon
   varying vec3 vPos;
+
+  float hash(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+  }
+  float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  float fbm(vec2 p) {
+    float v = 0.0, a = 0.5;
+    // Each octave is turned a little, or the noise grid shows up as streaks.
+    for (int i = 0; i < 5; i++) { v += a * noise(p); p = mat2(1.62, 1.19, -1.19, 1.62) * p + 17.1; a *= 0.5; }
+    return v;
+  }
+  float cloud(vec2 p) {
+    // The narrow band gives each puff a clear edge; before rain they spread until they join.
+    return smoothstep(0.53 - 0.32 * overcast, 0.72 - 0.3 * overcast, fbm(p));
+  }
+
   void main() {
     float h = normalize(vPos).y;
     vec3 sky = mix(bottomColor, topColor, clamp(pow(max(h, 0.0) + 0.02, 0.55), 0.0, 1.0));
-    float sunDot = max(dot(normalize(vPos), sunDirection), 0.0);
+    vec3 dir = normalize(vPos);
+    if (dir.y > 0.02) {
+      // A flat layer 140 blocks overhead, carried along by the wind.
+      vec2 p = (cloudAt + dir.xz / dir.y * 140.0) * 0.012 + vec2(0.035, 0.012) * cloudTime;
+      // The warp drifts on its own, so shapes slowly change instead of only sliding past.
+      p += 0.45 * vec2(noise(p * 1.1 + cloudTime * 0.04), noise(p * 1.1 + 40.0 - cloudTime * 0.033));
+      float d = cloud(p);
+      if (d > 0.0) {
+        // Less cloud on the side facing the sun means this part is lit.
+        float toSun = cloud(p + sunDirection.xz * 0.2);
+        float lit = clamp(0.8 + (d - toSun) * 1.1 - d * 0.35, 0.0, 1.0);
+        sky = mix(sky, mix(cloudShade, cloudLight, lit), d * smoothstep(0.02, 0.25, dir.y) * 0.95);
+      }
+    }
+    sky += vec3(0.16, 0.18, 0.26) * flash;
+    if (rainbow > 0.0 && dir.y > 0.0) {
+      // A ring about 42 degrees wide round the point opposite the sun: violet inside, red outside.
+      float across = (degrees(acos(clamp(dot(dir, rainbowAxis), -1.0, 1.0))) - 39.5) / 4.0;
+      if (across > 0.0 && across < 1.0) {
+        float hue = (1.0 - across) * 0.78;
+        vec3 band = clamp(abs(mod(hue * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+        float edge = smoothstep(0.0, 0.25, across) * smoothstep(1.0, 0.75, across);
+        sky = mix(sky, band, edge * rainbow * smoothstep(0.0, 0.12, dir.y) * 0.5);
+      }
+    }
+    float sunDot = max(dot(dir, sunDirection), 0.0);
     vec3 glow = vec3(1.0, 0.86, 0.6) * pow(sunDot, 380.0) * 3.5 * sunIntensity;
     vec3 haze = vec3(1.0, 0.82, 0.6) * pow(sunDot, 6.0) * 0.35 * sunIntensity;
-    gl_FragColor = vec4(sky + glow + haze, 1.0);
+    gl_FragColor = vec4(sky + (glow + haze) * (1.0 - overcast), 1.0);
   }
 `;
 
@@ -67,6 +123,14 @@ class SkyDome {
       bottomColor: { value: new THREE.Color(0x87b9ff) },
       sunDirection: { value: new THREE.Vector3(0, 1, 0) },
       sunIntensity: { value: 1.0 },
+      cloudAt: { value: new THREE.Vector2() },
+      cloudTime: { value: 0 },
+      cloudLight: { value: new THREE.Color(0xffffff) },
+      cloudShade: { value: new THREE.Color(0x8899aa) },
+      overcast: { value: 0 },
+      flash: { value: 0 },
+      rainbow: { value: 0 },
+      rainbowAxis: { value: new THREE.Vector3(0, -1, 0) },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
@@ -78,12 +142,23 @@ class SkyDome {
     });
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -1000; // always drawn first/furthest, like a real sky
+    // After the ground, so clouds are only worked out for sky that is on screen.
+    this.mesh.renderOrder = 1000;
     scene.add(this.mesh);
   }
 
-  update(playerPos, topColor, bottomColor, sunDir, sunIntensity) {
+  update(dt, playerPos, topColor, bottomColor, sunDir, sunIntensity, overcast = 0) {
     this.mesh.position.copy(playerPos);
+    this.uniforms.cloudAt.value.set(playerPos.x, playerPos.z);
+    this.uniforms.cloudTime.value += dt;
+    // White by day, warm at dawn and dusk, dim blue at night.
+    const up = Math.min(1, sunIntensity / 0.4);
+    const day = Math.min(1, Math.max(0, (sunIntensity - 0.4) / 0.4));
+    const light = this.uniforms.cloudLight.value.setRGB(1, 0.62, 0.45).lerp(DAY_CLOUD, day);
+    light.lerp(NIGHT_CLOUD, 1 - up);
+    light.multiplyScalar(1 - 0.5 * overcast); // rain clouds are dark
+    this.uniforms.cloudShade.value.copy(bottomColor).lerp(light, 0.5).multiplyScalar(1 - 0.3 * overcast);
+    this.uniforms.overcast.value = overcast;
     this.uniforms.topColor.value.copy(topColor);
     this.uniforms.bottomColor.value.copy(bottomColor);
     this.uniforms.sunDirection.value.copy(sunDir);
@@ -123,6 +198,12 @@ export class DayNight {
     scene.add(this.hemi);
 
     this.t = 0.25; // start mid-morning (multiplayer overrides via setTime() once connected)
+    this.rain = false;   // set by the game; the sky closes over a few seconds
+    this.overcast = 0;
+    this.daylight = 0.8; // how much sun there is behind any clouds
+    this.flash = 0;      // lightning, set by the game
+    this.bowLeft = 0;    // seconds the rainbow after a shower has left
+    this._wet = false;
     this._tmpA = new THREE.Color();
     this._tmpB = new THREE.Color();
 
@@ -168,6 +249,7 @@ export class DayNight {
       sizeAttenuation: false,
       transparent: true,
       opacity: 0.0,
+      fog: false, // the sky is past where fog ends: with it they never showed
     });
     return new THREE.Points(g, m);
   }
@@ -181,7 +263,7 @@ export class DayNight {
     // keeps hdrBoost=1 (no bloom) since a glowing moon at night reads wrong.
     const c = new THREE.Color(color);
     if (hdrBoost !== 1) c.multiplyScalar(hdrBoost);
-    const m = new THREE.MeshBasicMaterial({ color: c, toneMapped: hdrBoost === 1 });
+    const m = new THREE.MeshBasicMaterial({ color: c, toneMapped: hdrBoost === 1, fog: false }); // or fog hides it at rise and set
     return new THREE.Mesh(g, m);
   }
 
@@ -224,11 +306,25 @@ export class DayNight {
     // dome gradient uses both ends without needing any new authored data.
     const zenith = lerpColor(this._tmpA, skyA, skyB, k).clone();
     const horizon = lerpColor(this._tmpB, fogA, fogB, k).clone();
-    if (this.scene.fog) this.scene.fog.color.copy(horizon);
     lerpColor(this.sun.color, sunA, sunB, k);
-    this.sun.intensity = sunI;
+    const toward = this.rain ? 1 : 0;
+    this.overcast += Math.max(-dt / 6, Math.min(dt / 6, toward - this.overcast));
+    const cloud = this.overcast;
+    // Clouds dim the day but do not turn it into night: monsters go by `daylight`.
+    this.daylight = sunI;
+    if (cloud > 0) {
+      for (const c of [zenith, horizon]) {
+        const grey = (c.r * 0.3 + c.g * 0.6 + c.b * 0.1) * 0.75;
+        c.lerp(this._tmpB.setRGB(grey, grey, grey * 1.05), cloud * 0.85);
+      }
+    }
+    this.sun.intensity = sunI * (1 - 0.65 * cloud);
+    // When a shower clears while the sun is up, a rainbow stands opposite it.
+    if (this.rain && cloud > 0.9) this._wet = true;
+    else if (this._wet && !this.rain && cloud < 0.5) { this._wet = false; this.bowLeft = 60; }
+    this.bowLeft = this.rain ? 0 : Math.max(0, this.bowLeft - dt);
     lerpColor(this.ambient.color, ambA, ambB, k);
-    this.ambient.intensity = 0.35 + 0.4 * sunI;
+    this.ambient.intensity = (0.35 + 0.4 * sunI) * (1 - 0.2 * cloud) + this.flash * 0.45;
 
     // Hemisphere light was created for "sky tint" but previously never
     // updated after construction, so it stayed a fixed color/intensity for
@@ -253,7 +349,8 @@ export class DayNight {
     // Moon is opposite
     this.moonMesh.position.set(playerPos.x - sx * 0.6, playerPos.y - sy * 0.6 + 50, playerPos.z - 80);
 
-    this._sunDir.set(sx, sy, 80).normalize();
+    // The glow is drawn around this direction: it must point at the sun disc, or there are two suns.
+    this._sunDir.copy(this.sunMesh.position).sub(playerPos).normalize();
     // The authored sky/fog color pairs are close enough to each other
     // (they were designed as "one flat color" + "a distance-fade tint",
     // not as two ends of a sky gradient) that feeding them to the dome
@@ -262,109 +359,32 @@ export class DayNight {
     // perspective effect is actually visible, especially looking straight
     // up versus at the horizon.
     this._domeZenith.copy(zenith).multiplyScalar(0.62);
-    this._domeHorizon.copy(horizon).lerp(WHITE, 0.35);
-    this.skyDome.update(playerPos, this._domeZenith, this._domeHorizon, this._sunDir, sunI);
+    this._domeHorizon.copy(horizon);
+    // Tone mapping washes a pale blue out to grey, so by day deepen it. Dawn and
+    // dusk keep their warm horizon.
+    this._domeHorizon.multiply(this._tmpB.setRGB(1, 1, 1).lerp(DAY_TINT, Math.min(1, Math.max(0, (sunI - 0.4) / 0.4))));
+    this.skyDome.update(dt, playerPos, this._domeZenith, this._domeHorizon, this._sunDir, sunI, cloud);
+    const sky = this.skyDome.uniforms;
+    sky.flash.value = this.flash;
+    const fade = Math.min(1, this.bowLeft / 12, (60 - this.bowLeft) / 6);
+    sky.rainbow.value = this.bowLeft > 0 ? fade * Math.min(1, Math.max(0, (sunI - 0.45) / 0.3)) : 0;
+    if (sky.rainbow.value > 0) {
+      // Opposite the sun; kept low enough that the arc is always above the hills.
+      const low = Math.min(0.45, Math.max(0.14, Math.asin(this._sunDir.y)));
+      const flat = Math.hypot(this._sunDir.x, this._sunDir.z) || 1;
+      sky.rainbowAxis.value.set(-this._sunDir.x / flat * Math.cos(low), -Math.sin(low), -this._sunDir.z / flat * Math.cos(low));
+    }
+    // Fog must be the colour the sky shows at the horizon (the shader's gradient at
+    // height 0), or distant blocks stand out as blue shapes against it.
+    if (this.scene.fog) this.scene.fog.color.copy(this._domeHorizon).lerp(this._domeZenith, 0.116);
 
     // Stars only visible at night
     this.stars.position.set(playerPos.x, 0, playerPos.z);
     const nightBlend = Math.max(0, 1 - sunI * 1.4);
-    this.stars.material.opacity = nightBlend;
-    this.stars.visible = nightBlend > 0.02;
+    this.stars.material.opacity = nightBlend * (1 - cloud);
+    this.stars.visible = nightBlend > 0.02 && cloud < 0.9;
     // Sun/moon visibility
-    this.sunMesh.visible = sunI > 0.05;
-    this.moonMesh.visible = nightBlend > 0.1;
-  }
-}
-
-export class Clouds {
-  constructor(scene) {
-    this.scene = scene;
-    this.group = new THREE.Group();
-    scene.add(this.group);
-    this.rng = createRNG(424242);
-    this.noise = createNoise2D(91);
-    this._cloudTexture = this._buildCloudTexture();
-    this._build();
-  }
-
-  // A soft, wispy alpha mask (a few overlapping feathered blobs stretched
-  // horizontally) instead of a flat-opacity rectangle - hard plane edges are
-  // exactly what made the old clouds read as "floating cardboard cutouts"
-  // rather than actual cloud wisps like the streaky, feather-edged ones in
-  // a real sky.
-  _buildCloudTexture() {
-    const size = 128;
-    const canvas = document.createElement('canvas');
-    canvas.width = size; canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, size, size);
-    const blobs = 5 + Math.floor(this.rng() * 4);
-    for (let i = 0; i < blobs; i++) {
-      const cx = size * (0.15 + this.rng() * 0.7);
-      const cy = size * (0.35 + this.rng() * 0.3);
-      const rx = size * (0.18 + this.rng() * 0.22);
-      const ry = rx * (0.35 + this.rng() * 0.25);
-      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, 1);
-      grad.addColorStop(0, 'rgba(255,255,255,0.9)');
-      grad.addColorStop(0.6, 'rgba(255,255,255,0.5)');
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(rx, ry);
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(0, 0, 1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  _build() {
-    // Many small flat planes at high altitude, textured with the soft wisp
-    // mask above. They drift slowly along X.
-    const mat = new THREE.MeshBasicMaterial({
-      map: this._cloudTexture,
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    });
-    const COUNT = 90;
-    for (let i = 0; i < COUNT; i++) {
-      // Stretched noticeably wider/flatter than before (up to 3.5x wider
-      // than tall) for the long, streaky wisp look instead of puffy blobs.
-      const w = 45 + this.rng() * 90;
-      const h = 8 + this.rng() * 14;
-      const g = new THREE.PlaneGeometry(w, h);
-      const m = new THREE.Mesh(g, mat.clone());
-      m.rotation.x = -Math.PI / 2;
-      m.rotation.z = (this.rng() - 0.5) * 0.5;
-      m.position.set(
-        (this.rng() - 0.5) * 800,
-        85 + this.rng() * 10,
-        (this.rng() - 0.5) * 800
-      );
-      m.material.opacity = 0.55 + this.rng() * 0.35;
-      m.userData.driftSpeed = 0.4 + this.rng() * 0.4;
-      m.userData.bobPhase = this.rng() * Math.PI * 2;
-      this.group.add(m);
-    }
-  }
-
-  update(dt, playerPos, sunIntensity) {
-    // Move group with player so clouds appear infinite.
-    this.group.position.x = playerPos.x;
-    this.group.position.z = playerPos.z;
-    // Darken clouds at night.
-    for (const m of this.group.children) {
-      m.material.color.setRGB(sunIntensity * 0.95 + 0.05, sunIntensity * 0.95 + 0.05, sunIntensity);
-      m.material.opacity = Math.max(0.0, 0.4 * sunIntensity + 0.4);
-      m.position.x += m.userData.driftSpeed * dt;
-      if (m.position.x > 400) m.position.x -= 800;
-      m.position.y += Math.sin(performance.now() * 0.0005 + m.userData.bobPhase) * 0.005;
-    }
+    this.sunMesh.visible = sunI > 0.05 && cloud < 0.5;
+    this.moonMesh.visible = nightBlend > 0.1 && cloud < 0.5;
   }
 }

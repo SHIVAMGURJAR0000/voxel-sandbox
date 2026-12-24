@@ -5,11 +5,14 @@
 // In solo play the world rules (sim.js) run here; in multiplayer the server
 // runs them and this class only sends requests and applies what comes back.
 import * as THREE from 'three';
-import { BLOCK, getBlock, getBlockColor, getDrops, toolNeeded, harvestTier, canonicalId } from './blocks.js';
+import { BLOCK, getBlock, getBlockColor, getDrops, toolNeeded, harvestTier, canonicalId, parkedId, PAINTED_BASE } from './blocks.js';
+import { createWeather, stepWeather, setRain } from './weather.js';
+import { PET_FOOD, MAX_PETS } from './pets.js';
 import { raycastBlocks } from './raycast.js';
 import { SignLayer } from './signs.js';
 import { cleanSignLines } from './signText.js';
 import { Sim } from './sim.js';
+import { VillageOrders, orderFor, progressText, villageNear, ORDER_RADIUS } from './orders.js';
 import { MACHINES, isContainer, lostContainer, describe, recipeText } from './industry.js';
 import { planUse } from './placement.js';
 import { canFeed, feed } from './animals.js';
@@ -24,7 +27,7 @@ const CHEST_SLOTS = 27;
 const SYNC_SECONDS = 1;
 const AUTOSAVE_SECONDS = 3;
 const HIDDEN_FROM_PALETTE = new Set([
-  BLOCK.AIR.id, BLOCK.WATER.id, BLOCK.FIRE.id, BLOCK.TNT_PRIMED.id,
+  BLOCK.AIR.id, BLOCK.WATER.id, BLOCK.FIRE.id, BLOCK.TNT_PRIMED.id, BLOCK.RAIL_STEEL.id,
   BLOCK.WHEAT_CROP_0.id, BLOCK.WHEAT_CROP_1.id, BLOCK.WHEAT_CROP_2.id, BLOCK.WHEAT_CROP_3.id,
   BLOCK.CARROT_CROP_0.id, BLOCK.CARROT_CROP_1.id, BLOCK.CARROT_CROP_2.id, BLOCK.CARROT_CROP_3.id,
 ]);
@@ -49,10 +52,10 @@ export class Creation {
       },
       isLoaded: (x, z) => !!game.world.getChunk(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)),
       getSlots: (x, y, z) => storage.getChest(x, y, z, CHEST_SLOTS),
-      setSlots: (x, y, z, slots) => {
-        storage.setChest(x, y, z, slots);
+      setSlots: (x, y, z, slots) => { // null: the container is gone (a wagon moved on)
+        if (slots) storage.setChest(x, y, z, slots); else storage.removeChest(x, y, z);
         const open = this.chest;
-        if (open && open.x === x && open.y === y && open.z === z) { open.slots = slots.slice(); this.renderChest(); }
+        if (slots && open && open.x === x && open.y === y && open.z === z) { open.slots = slots.slice(); this.renderChest(); }
       },
     });
     for (const [chunkKey, edits] of storage.modifiedBlocks) {
@@ -62,6 +65,7 @@ export class Creation {
         this.sim.track(cx * CHUNK_SIZE + lx, y, cz * CHUNK_SIZE + lz, id);
       }
     }
+    this.weather = createWeather(); // solo play; a room's weather comes from its server
     this.signs = new SignLayer(game.scene, () => game.world);
     for (const [key, lines] of Object.entries(storage.getSigns())) this.signs.set(key, cleanSignLines(lines));
     this.editingSign = null; // [x, y, z] while the sign editor is open
@@ -81,6 +85,9 @@ export class Creation {
     const held = game.inventory.getSelectedItem();
     const item = held ? getBlock(held.id) : null;
 
+    if (item?.paint !== undefined && this.paint(x, y, z, blockId, item)) return;
+    // Shift + right click sends a wagon along the line (plain right click opens it).
+    if (sneaking && getBlock(blockId)?.cart) { this.interact(x, y, z); audio.playBlockPlace('Wood'); return; }
     if (!sneaking) {
       if (getBlock(blockId)?.parked) { game.vehicles.board(x, y, z); return; }
       if (blockId === BLOCK.CRAFTING_TABLE.id) { game.toggleInventory(true); return; }
@@ -120,10 +127,27 @@ export class Creation {
       audio.playBlockPlace(getBlock(plan.edits[0][3])?.name || 'Stone');
       if (plan.consume && game.gameMode !== 'creative') this.consumeSelected();
       const [sx, sy, sz, placed] = plan.edits[0];
+      if (getBlock(placed)?.cart) this.say('Right-click to load it, Shift + right-click to send it along the line.');
       if (getBlock(placed)?.sign) this.openSignEditor(sx, sy, sz);
       return;
     }
+    if (item.cart || item.vehicle === 'train') { this.say('Put it on a rail.'); return; }
+    if (item.fishingRod) { this.say('Aim at water and right-click to cast.'); return; }
     if (item.isFood) this.eat(item);
+  }
+
+  /** A tin of paint on a block or a parked vehicle. True if it took. */
+  paint(x, y, z, blockId, item) {
+    const def = getBlock(blockId);
+    let next = null;
+    if (def?.parked) next = parkedId(def.parked.type, def.parked.facing, item.paint);
+    else if (def?.paintable) next = PAINTED_BASE + item.paint;
+    if (next === null || next === blockId) return false;
+    this.edit(x, y, z, next);
+    audio.playSplash();
+    this.game.particles.burst(new THREE.Vector3(x + 0.5, y + 0.8, z + 0.5), item.color, 12);
+    if (this.game.gameMode !== 'creative') this.consumeSelected();
+    return true;
   }
 
   /** Right click with something that works in the hand. */
@@ -138,7 +162,7 @@ export class Creation {
     } else if (item.camera) game.video.toggleRecording();
     else if (item.phone) {
       const { x, y, z } = player.position;
-      this.say(`You are at ${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)}. It is ${game.dayNight.sun.intensity > 0.3 ? 'day' : 'night'}.`);
+      this.say(`You are at ${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)}. It is ${game.dayNight.daylight > 0.3 ? 'day' : 'night'}.`);
     }
   }
 
@@ -360,6 +384,7 @@ export class Creation {
   /** Right click on an animal while holding its food. True if it was fed. */
   tryFeed() {
     const { game } = this;
+    if (this.tryPet()) return true;
     const held = game.inventory.getSelectedItem();
     if (!held || !getBlock(held.id)) return false;
     const dir = new THREE.Vector3();
@@ -380,6 +405,40 @@ export class Creation {
     return true;
   }
 
+  /** Right click on a dog: tame a wild one with meat, or tell yours to sit or come. */
+  tryPet() {
+    const { game } = this;
+    const dir = new THREE.Vector3();
+    game.camera.getWorldDirection(dir);
+    const origin = game.camera.position;
+    const held = game.inventory.getSelectedItem();
+    const meat = held && PET_FOOD.includes(held.id);
+    let mob = null;
+    if (this.multiplayer) {
+      const hit = game.raycastNetworkedMobs(origin, dir, 4);
+      if (hit?.mob.def.pet) mob = hit.mob;
+    } else mob = game.mobs.raycastLocal(origin, dir, 4, (m) => m.def.pet)?.mob || null;
+    if (!mob) return false;
+    if (mob.tamed && !mob.mine) return false;
+    if (!mob.tamed) {
+      if (!meat) { this.say('A wild dog. Offer it some meat (right-click with meat in hand).'); return true; }
+      if (this.multiplayer) { game.net.send({ type: 'feedMob', mobId: mob.netId, itemId: held.id }); return true; }
+      if (game.mobs.mobs.filter((m) => m.mine).length >= MAX_PETS) { this.say(`You can have ${MAX_PETS} dogs.`); return true; }
+      mob.setTame(true, false);
+      mob.kept = true;
+      this.hearts(mob.position);
+      if (game.gameMode !== 'creative') this.consumeSelected();
+      this.say('The dog is yours now. It follows you and fights monsters. Right-click it to make it sit.');
+      this.saveSolo();
+      return true;
+    }
+    if (this.multiplayer) { game.net.send({ type: 'petSit', mobId: mob.netId }); return true; }
+    mob.setTame(true, !mob.sitting);
+    this.say(mob.sitting ? 'Your dog sits and waits.' : 'Your dog is following you.');
+    this.saveSolo();
+    return true;
+  }
+
   hearts(position) {
     this.game.particles.burst(position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0xff5588, 14);
     audio.playPickup();
@@ -387,7 +446,18 @@ export class Creation {
 
   // ---- messages from the server ------------------------------------------------
 
+  /** Is it raining where this session is played? */
+  get raining() { return this.multiplayer ? this.roomRain : this.weather.raining; }
+
+  toggleRain() {
+    if (this.multiplayer) { this.say('The weather of a room is decided by its server.'); return; }
+    setRain(this.weather, !this.weather.raining);
+    this.say(this.weather.raining ? 'It started to rain.' : 'The rain stopped.');
+  }
+
   onWelcome(welcome) {
+    this.roomRain = !!welcome.raining;
+    this.roomOrders = welcome.orders || null;
     this.saveInventory = !!welcome.saveInventory;
     this.chestPending = false; // a swap sent on an earlier connection gets no answer
     // The room's signs replace whatever solo play had written.
@@ -453,6 +523,16 @@ export class Creation {
       } break;
       case 'mobLove': { const mob = game.mobs.netMobs.get(msg.id); if (mob) this.hearts(mob.position); break; }
       case 'mobGrow': game.mobs.netGrow(msg.id); break;
+      case 'weather': this.roomRain = !!msg.raining; break;
+      case 'orders': this.roomOrders = { levels: msg.levels, have: msg.have }; break;
+      case 'mobTame': {
+        const mob = game.mobs.netMobs.get(msg.id);
+        if (!mob) break;
+        if (!mob.tamed) this.hearts(mob.position);
+        else if (msg.mine && mob.sitting !== !!msg.sitting) this.say(msg.sitting ? 'Your dog sits and waits.' : 'Your dog is following you.');
+        mob.setTame(!!msg.mine, !!msg.sitting);
+        break;
+      }
     }
   }
 
@@ -490,13 +570,17 @@ export class Creation {
     const ride = game.vehicles?.active;
     const who = ride ? { ...game.player, position: ride.ground } : game.player;
     storage.savePlayerState(who, { serialize: () => data }, game.gameMode, 1337, game.villagerReputation);
+    storage.savePets(game.mobs.savedPets());
   }
 
   update(dt) {
     const { game } = this;
     if (!game.multiplayer && !game.arcadeMode) {
+      if (game._playing && stepWeather(this.weather, dt)) this.say(this.weather.raining ? 'It started to rain.' : 'The rain stopped.');
+      this.sim.raining = this.weather.raining;
       const feet = [game.player.position, ...game.mobs.mobs.map((m) => m.position)];
       this.sim.tick(dt, feet);
+      this._stepOrders(dt);
       this.flushSim();
     }
     this._syncClock += dt;
@@ -505,7 +589,49 @@ export class Creation {
     if (this._saveClock >= AUTOSAVE_SECONDS) { this._saveClock = 0; this.saveSolo(); }
     this._drawCursor();
     this.renderStatus();
+    this._renderOrderCard();
     this.signs.update(dt);
+  }
+
+  // ---- village orders ----------------------------------------------------------
+
+  _stepOrders(dt) {
+    const { villages } = this.game;
+    if (!villages || !this.game._playing) return;
+    this.orders ||= new VillageOrders(villages, storage.getOrders());
+    const filled = this.orders.step(dt, this.sim);
+    if (!filled.length) return;
+    storage.saveOrders(this.orders.levels);
+    for (const f of filled) this.say(`Village ${f.village + 1}: ${f.done}. Your reward is in the depot.`);
+    audio.playPickup();
+  }
+
+  /** What has been filled and delivered, from the room's server or from here. */
+  get orderState() {
+    return this.multiplayer ? this.roomOrders : this.orders;
+  }
+
+  _renderOrderCard() {
+    const card = $('orderCard');
+    const { game } = this;
+    const state = this.orderState;
+    const p = game.player.position;
+    const near = state && game.villages && game._playing && !game.arcadeMode ? villageNear(game.villages, p.x, p.z, 60) : -1;
+    const text = near < 0 ? '' : `Village ${near + 1} needs: ${orderFor(state.levels[near]).name}\n${progressText(state.levels[near], state.have[near])}`;
+    if (text === this._orderText) return;
+    this._orderText = text;
+    card.classList.toggle('hidden', !text);
+    const [title = '', needs = ''] = text.split('\n');
+    card.querySelector('.order-title').textContent = title;
+    card.querySelector('.order-needs').textContent = needs;
+  }
+
+  // What the open depot is collecting.
+  _depotLines(x, z) {
+    const state = this.orderState;
+    const near = state && this.game.villages ? villageNear(this.game.villages, x, z, ORDER_RADIUS) : -1;
+    if (near < 0) return ['No village is close enough: set a depot down near a village well.'];
+    return [`Village ${near + 1} needs: ${orderFor(state.levels[near]).name}. In the depot: ${progressText(state.levels[near], state.have[near])}`];
   }
 
   // ---- chests ------------------------------------------------------------------
@@ -574,7 +700,9 @@ export class Creation {
     const { x, y, z, slots } = this.chest;
     const world = this.game.world;
     const title = getBlock(world.getBlockAt(x, y, z))?.name || 'Chest';
-    const [first = '', ...rest] = describe((a, b, c) => world.getBlockAt(a, b, c), x, y, z, slots);
+    const [first = '', ...rest] = world.getBlockAt(x, y, z) === BLOCK.DEPOT.id
+      ? this._depotLines(x, z)
+      : describe((a, b, c) => world.getBlockAt(a, b, c), x, y, z, slots);
     const text = [title, first, ...rest].join('\n');
     if (text === this._status) return;
     this._status = text;
@@ -612,7 +740,7 @@ export class Creation {
   // ---- slots -------------------------------------------------------------------
 
   /**
-   * Minecraft's two clicks on a slot of `list`: left moves or merges whole
+   * The usual two clicks on a slot of `list`: left moves or merges whole
    * stacks, right picks up half or puts down one.
    */
   clickSlot(list, index, rightClick) {
@@ -734,7 +862,7 @@ export class Creation {
       const el = this.slotElement({ id, count: 1 });
       el.addEventListener('click', () => {
         const single = def.isTool || def.isWeapon || def.isArmor || def.isHoe || def.isGun || def.isFireStarter || def.bucket || def.bed
-          || def.vehicle || def.camera || def.phone;
+          || def.vehicle || def.camera || def.phone || def.fishingRod;
         this.game.inventory.addPartial(id, single ? 1 : 64);
         this.game.updateHotbarUI();
         this.game.renderInventoryModal();

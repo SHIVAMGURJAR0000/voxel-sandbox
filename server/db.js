@@ -79,7 +79,7 @@ async function tryInit() {
     // Persistent survival player profiles (position/health/hunger/
     // inventory), keyed by username - previously multiplayer survival
     // players always spawned fresh with no server-remembered state at
-    // all, unlike a real Minecraft server where your inventory/location
+    // all, unlike some game servers where your inventory/location
     // persist across logins. Solo play still additionally uses its own
     // browser localStorage save (storage.js) regardless of this table.
     await pool.query(`

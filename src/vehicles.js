@@ -5,9 +5,11 @@
 //   rotor   goes straight up and hovers
 //   wings   need speed along a runway to lift, and stall without it
 //   motor   runs on batteries;  pedals and oars run on your food
+//   rails   follows the track, steering only picks the way at a fork
+//   steam   runs on coal
 // Parked ones are blocks, so saving and multiplayer already handle them.
 import * as THREE from 'three';
-import { BLOCK, getBlock, isWater, PARKED_BASE } from './blocks.js';
+import { BLOCK, getBlock, isWater, parkedId, nextRail } from './blocks.js';
 import { facingFromYaw } from './placement.js';
 import { buildVehicle } from './vehicleModels.js';
 import { GRAVITY } from './world.js';
@@ -21,10 +23,12 @@ export const VEHICLES = {
   boat: { parts: ['hull', 'oars'], top: 6, accel: 3, turn: 1.6, width: 1.3, height: 1.8, camera: 6 },
   helicopter: { parts: ['rotor', 'motor'], top: 14, width: 1.4, height: 2.4, camera: 8 },
   plane: { parts: ['wheels', 'wings', 'motor'], top: 20, accel: 5, turn: 1.2, takeoff: 11, width: 1.4, height: 1.8, camera: 9 },
+  train: { parts: ['rails', 'steam'], top: 10, accel: 3, width: 0.8, height: 1.8, camera: 8 },
 };
 
 const STEP_HEIGHT = 0.6;
 const BATTERY_SECONDS = 60;
+const COAL_SECONDS = 30;
 const CEILING = 110;
 const CRASH_SPEED = 9;
 
@@ -36,6 +40,7 @@ export class Vehicles {
     this.game = game;
     this.active = null;       // the ride, while someone is in the seat
     this.charge = 0;          // seconds of motor left in the current battery
+    this.steam = 0;           // seconds of fire left from the last coal
     this.parked = new Map();  // "x,y,z" -> model
     this._scan = 0;
     this._at = new THREE.Vector3();
@@ -66,11 +71,11 @@ export class Vehicles {
         const [lx, y, lz] = blockKey.split(',').map(Number);
         const x = cx * CHUNK_SIZE + lx, z = cz * CHUNK_SIZE + lz;
         if (game.world.getBlockAt(x, y, z) !== id) continue;
-        const key = `${x},${y},${z},${parked.type}`;
+        const key = `${x},${y},${z},${id}`; // the id says which colour it is
         seen.add(key);
         let model = this.parked.get(key);
         if (!model) {
-          model = buildVehicle(parked.type);
+          model = buildVehicle(parked.type, parked.paint);
           game.scene.add(model.group);
           this.parked.set(key, model);
         }
@@ -100,7 +105,8 @@ export class Vehicles {
     const parked = getBlock(id)?.parked;
     if (this.active || !parked) return false;
     const def = VEHICLES[parked.type];
-    creation.edit(x, y, z, BLOCK.AIR.id);
+    // A train leaves its rail behind.
+    creation.edit(x, y, z, parked.type === 'train' ? BLOCK.RAIL.id : BLOCK.AIR.id);
     const size = { width: player.width, height: player.height };
     player.width = def.width;
     player.height = def.height;
@@ -115,7 +121,7 @@ export class Vehicles {
     player.yaw = yawOfFacing(parked.facing);
     player.pitch = -0.25;
     player.flying = false;
-    const model = buildVehicle(parked.type);
+    const model = buildVehicle(parked.type, parked.paint);
     model.rider.visible = true;
     game.scene.add(model.group);
     this.active = {
@@ -123,11 +129,13 @@ export class Vehicles {
       has: (part) => def.parts.includes(part),
       heading: player.yaw, speed: 0, spin: 0, velocity: new THREE.Vector3(),
       onGround: true, afloat: false, fallFrom: y, ground: player.position.clone(),
-      firstPerson: false, empty: false,
+      firstPerson: false, empty: false, paint: parked.paint ?? null,
     };
+    if (parked.type === 'train') this.active.rail = { x, y, z, dir: parked.facing, t: 0, back: false };
     this._scan = 0;
     game.guide?.note('ride');
-    const controls = def.parts.includes('rotor') ? 'Space up, Shift down, W A S D to fly, mouse turns'
+    const controls = def.parts.includes('rails') ? 'W to go, S to brake and back up, hold A or D to take a fork'
+      : def.parts.includes('rotor') ? 'Space up, Shift down, W A S D to fly, mouse turns'
       : def.parts.includes('wings') ? 'W to speed up, A D to turn, Space to take off, Shift to come down'
         : 'W to go, S to brake and reverse, A D to steer';
     creation.say(`${getBlock(parked.item).name}: ${controls}. V changes view, right-click to get out.`);
@@ -142,15 +150,21 @@ export class Vehicles {
     if (!ride.onGround && !ride.afloat) { creation.say('Land before you get out.'); return false; }
     if (Math.abs(ride.speed) > 4) { creation.say('Slow down before you get out.'); return false; }
     const p = player.position;
-    const x = Math.floor(p.x), z = Math.floor(p.z);
-    const free = (by) => game.world.getBlockAt(x, by, z) === BLOCK.AIR.id
-      || (getBlock(game.world.getBlockAt(x, by, z))?.replaceable === true && !this._water(x, by, z));
-    let y = Math.floor(p.y + 0.05);
-    for (let i = 0; i < 2 && !free(y); i++) y += 1;
-    if (!free(y)) { creation.say('No room to park here.'); return false; }
-    const facing = facingFromYaw(ride.heading);
+    let x = Math.floor(p.x), z = Math.floor(p.z), y = Math.floor(p.y + 0.05);
+    let facing = facingFromYaw(ride.heading);
+    if (ride.rail) { // it stays on the track: the nearer of the two cells it is between
+      const at = this._railCell();
+      ({ x, y, z } = at);
+      facing = at.dir;
+      if (game.world.getBlockAt(x, y, z) !== BLOCK.RAIL.id) { creation.say('No rail to stand on here.'); return false; }
+    } else {
+      const free = (by) => game.world.getBlockAt(x, by, z) === BLOCK.AIR.id
+        || (getBlock(game.world.getBlockAt(x, by, z))?.replaceable === true && !this._water(x, by, z));
+      for (let i = 0; i < 2 && !free(y); i++) y += 1;
+      if (!free(y)) { creation.say('No room to park here.'); return false; }
+    }
     this._leave();
-    creation.edit(x, y, z, PARKED_BASE[ride.type] + facing);
+    creation.edit(x, y, z, parkedId(ride.type, facing, ride.paint));
     // Step out to whichever side is open.
     const side = [Math.cos(ride.heading), -Math.sin(ride.heading)];
     const spots = [[side[0], side[1]], [-side[0], -side[1]], [-side[1], side[0]], [side[1], -side[0]]]
@@ -178,6 +192,17 @@ export class Vehicles {
     const { player } = game;
     const ride = this.active;
     if (game.gameMode === 'creative') return true;
+    if (ride.has('steam')) {
+      if (this.steam <= 0) {
+        if (!working) return game.inventory.countItem(BLOCK.COAL.id) > 0;
+        if (!game.inventory.countItem(BLOCK.COAL.id)) return false;
+        game.inventory.removeItemById(BLOCK.COAL.id, 1);
+        game.updateHotbarUI();
+        this.steam = COAL_SECONDS;
+      }
+      if (working) this.steam -= dt;
+      return true;
+    }
     if (!ride.has('motor')) { // pedals and oars
       if (working) player.exhaustion += dt * 0.15;
       player._updateHunger(dt, 0);
@@ -221,10 +246,11 @@ export class Vehicles {
     const working = ride.has('rotor') ? !ride.onGround || input.up : input.go || input.back || (ride.has('wings') && !ride.onGround);
     const powered = this._power(dt, working);
     if (!powered && !ride.empty) {
-      game.creation.say(ride.has('motor') ? 'Out of battery.' : 'Too hungry to keep going.');
+      game.creation.say(ride.has('steam') ? 'Out of coal.' : ride.has('motor') ? 'Out of battery.' : 'Too hungry to keep going.');
     }
     ride.empty = !powered;
-    if (ride.has('rotor')) this._fly(dt, input, powered);
+    if (ride.has('rails')) this._rail(dt, input, powered);
+    else if (ride.has('rotor')) this._fly(dt, input, powered);
     else this._roll(dt, input, powered);
 
     const p = player.position;
@@ -237,6 +263,70 @@ export class Vehicles {
     player.inWater = false;
     player.isSubmerged = false;
     this._draw(dt, input);
+  }
+
+  // The cell of track the train counts as standing in.
+  _railCell() {
+    const { rail } = this.active;
+    const next = rail.t >= 0.5 ? this._ahead(rail, this.active.steer) : null;
+    const at = next || rail;
+    return { x: at.x, y: at.y, z: at.z, dir: rail.back ? (at.dir + 2) % 4 : at.dir };
+  }
+
+  _ahead(rail, prefer) {
+    const get = (a, b, c) => this.game.world.getBlockAt(a, b, c);
+    const next = nextRail(get, rail.x, rail.y, rail.z, rail.dir, prefer);
+    // Something built across the line stops it.
+    return next && !getBlock(get(next.x, next.y + 1, next.z))?.solid ? next : null;
+  }
+
+  // Turning about: the far cell becomes the near one.
+  _reverse(rail) {
+    const next = rail.t > 0 ? this._ahead(rail, this.active.steer) : null;
+    if (next) Object.assign(rail, { x: next.x, y: next.y, z: next.z, dir: (next.dir + 2) % 4, t: 1 - rail.t });
+    else Object.assign(rail, { dir: (rail.dir + 2) % 4, t: 0 });
+    rail.back = !rail.back;
+  }
+
+  // Rails: speed along the line, backwards being the same thing turned about.
+  _rail(dt, input, powered) {
+    const { player } = this.game;
+    const ride = this.active;
+    const rail = ride.rail;
+    ride.steer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    let { speed } = ride;
+    const toward = rail.back ? -1 : 1; // +1 while moving nose first
+    const push = powered ? (input.go ? 1 : input.back ? -1 : 0) : 0;
+    if (push && (speed === 0 || push === toward)) {
+      if (speed === 0 && push !== toward) this._reverse(rail);
+      speed = Math.min(push > 0 ? ride.def.top : 3, speed + ride.def.accel * dt);
+    } else speed = approach(speed, 0, (input.go || input.back ? 6 : 1.5) * dt); // brakes, or coasting
+
+    let move = speed * dt;
+    while (move > 0) {
+      const next = this._ahead(rail, ride.steer);
+      if (!next) { speed = 0; rail.t = 0; break; }
+      const step = Math.min(move, 1 - rail.t);
+      rail.t += step;
+      move -= step;
+      if (rail.t >= 1 - 1e-6) Object.assign(rail, { x: next.x, y: next.y, z: next.z, dir: next.dir, t: 0 });
+    }
+    ride.speed = speed;
+    const next = rail.t > 0 ? this._ahead(rail, ride.steer) : null;
+    const to = next || rail;
+    player.position.set(
+      rail.x + 0.5 + (to.x - rail.x) * rail.t,
+      rail.y + (to.y - rail.y) * rail.t,
+      rail.z + 0.5 + (to.z - rail.z) * rail.t,
+    );
+    // Nose follows the line round the bends.
+    const ahead = next ? next.dir : rail.dir;
+    const want = yawOfFacing(rail.back ? (ahead + 2) % 4 : ahead);
+    const off = Math.atan2(Math.sin(want - ride.heading), Math.cos(want - ride.heading));
+    const turned = off * Math.min(1, dt * 8);
+    ride.heading += turned;
+    player.yaw += turned;
+    ride.onGround = true;
   }
 
   // Rotor: lifts straight up once the blades are up to speed.

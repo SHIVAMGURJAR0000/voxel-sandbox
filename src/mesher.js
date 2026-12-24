@@ -17,7 +17,7 @@
 // from the 8 surrounding chunks (0 = air where a neighbour isn't loaded, same
 // as the old getBlockAt() behaviour). Layout: index(lx, y, lz) =
 // (y * PAD_W + (lz + 1)) * PAD_W + (lx + 1), for lx/lz in [-1, 16].
-import { BLOCK, getBlock, isSolid, isTransparent, shapeBoxes, DIRS, FLOW_BASE, FALLING_WATER } from './blocks.js';
+import { BLOCK, getBlock, isSolid, isTransparent, shapeBoxes, railShape, DIRS, FLOW_BASE, FALLING_WATER } from './blocks.js';
 import { CHUNK_SIZE, CHUNK_HEIGHT, BLOCK_ID_LIMIT } from './chunkConsts.js';
 
 export const PAD_W = CHUNK_SIZE + 2;
@@ -33,7 +33,8 @@ const CUTOUT = new Uint8Array(BLOCK_ID_LIMIT);
 const SHAPE = new Array(BLOCK_ID_LIMIT).fill(null); // boxes for blocks that are not full cubes
 const FITTED = new Uint8Array(BLOCK_ID_LIMIT);      // fences and panes: shape depends on neighbours
 const CROSS = new Uint8Array(BLOCK_ID_LIMIT);       // two crossed planes (crops)
-const WIRE = new Uint8Array(BLOCK_ID_LIMIT);        // redstone dust, shaped by its neighbours
+const WIRE = new Uint8Array(BLOCK_ID_LIMIT);        // circuit dust, shaped by its neighbours
+const RAILS = new Uint8Array(BLOCK_ID_LIMIT);       // 1: a rail, 2: a wagon standing on one
 const AXIS = new Uint8Array(BLOCK_ID_LIMIT);        // repeaters only take wire on their two ends
 const CONNECTS = new Uint8Array(BLOCK_ID_LIMIT);    // what a wire reaches out to
 const EMIT = new Uint8Array(BLOCK_ID_LIMIT);        // block light given off, 0-15
@@ -45,7 +46,8 @@ for (let id = 0; id < BLOCK_ID_LIMIT; id++) {
   TRANSPARENT[id] = isTransparent(id) ? 1 : 0;
   CROSS[id] = def?.crossQuads ? 1 : 0;
   WIRE[id] = def?.wire ? 1 : 0;
-  CONNECTS[id] = def?.redstone && !def.piston || def?.door ? 1 : 0;
+  RAILS[id] = def?.rail ? 1 : def?.cart ? 2 : 0;
+  CONNECTS[id] = def?.circuit && !def.piston || def?.door ? 1 : 0;
   AXIS[id] = def?.repeater ? (def.repeater.facing % 2) + 1 : 0;
   EMIT[id] = def?.light || 0;
 }
@@ -68,7 +70,7 @@ const CROSS_QUADS = [
 ];
 
 // ---- Block light -----------------------------------------------------------
-// Light from torches, lamps and glowstone, flooded through everything that is
+// Light from torches, lamps and glow crystal, flooded through everything that is
 // not an opaque cube. It reaches at most 15 cells, so the chunk plus its eight
 // neighbours is always enough.
 const LW = CHUNK_SIZE * 3;
@@ -352,6 +354,12 @@ export class Mesher {
           if (WIRE[block]) {
             this._wire(buf, block, wx, y, wz, get, x, z, glowAt(x, y, z));
             continue;
+          }
+          if (RAILS[block]) {
+            const line = railShape((dx, dz, dy) => get(x + dx, y + dy, z + dz));
+            for (const box of line.sleepers) this._box(buf, box, BLOCK.RAIL.id, wx, y, wz, get, x, z, glowAt(x, y, z));
+            for (const box of line.bars) this._box(buf, box, BLOCK.RAIL_STEEL.id, wx, y, wz, get, x, z, glowAt(x, y, z));
+            if (RAILS[block] === 1) continue; // a wagon goes on to draw itself
           }
           if (SHAPE[block]) {
             const boxes = FITTED[block] ? shapeBoxes(block, (dx, dz) => get(x + dx, y, z + dz)) : SHAPE[block];

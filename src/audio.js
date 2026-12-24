@@ -1,4 +1,4 @@
-// Procedural Web Audio API Synthesizer for Minecraft-style retro sounds & music.
+// Procedural Web Audio API Synthesizer for retro block-game sounds & music.
 // Zero external audio files required!
 
 class AudioEngine {
@@ -390,6 +390,10 @@ class AudioEngine {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(220, now);
       osc.frequency.linearRampToValueAtTime(260, now + 0.3);
+    } else if (type === 'dog') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(180, now + 0.16);
     } else {
       // chicken / emberfox
       osc.type = 'square';
@@ -453,6 +457,107 @@ class AudioEngine {
   }
 
   /** A running noise. Call again within half a second to keep it going. */
+  // Rain is looped noise in two layers: the hiss of the drops and the low
+  // wash of water. Under a roof the hiss goes and the wash grows.
+  rain(level, muffled = false) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (!this.rainSound) {
+      if (!level) return;
+      const source = this.ctx.createBufferSource();
+      source.buffer = this.createNoiseBuffer(3);
+      source.loop = true;
+      const layer = (type, frequency) => {
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = type;
+        filter.frequency.value = frequency;
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0;
+        source.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.sfxGain);
+        return { filter, gain };
+      };
+      this.rainSound = { hiss: layer('highpass', 2500), wash: layer('lowpass', 800) };
+      source.start();
+    }
+    const now = this.ctx.currentTime;
+    const { hiss, wash } = this.rainSound;
+    // Each frame renews the sound for half a second, so it dies away by itself
+    // when the game stops running (another tab, a minimised window).
+    const hold = (g, to) => {
+      if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(now);
+      else { g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); }
+      g.setTargetAtTime(to, now, 0.4);
+      g.setTargetAtTime(0, now + 0.5, 0.2);
+    };
+    hold(hiss.gain.gain, level * (muffled ? 0.004 : 0.035));
+    hold(wash.gain.gain, level * (muffled ? 0.17 : 0.1));
+    wash.filter.frequency.setTargetAtTime(muffled ? 350 : 800, now, 0.3);
+  }
+
+  // One drop hitting the roof over your head.
+  playDrip() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.createNoiseBuffer(0.04);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 700 + Math.random() * 1600;
+    filter.Q.value = 4;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.05 + Math.random() * 0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    noise.start(now);
+    noise.stop(now + 0.04);
+  }
+
+  // A crack and then a long rumble, later and duller the farther off it struck.
+  playThunder(far, muffled = false) {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const at = this.ctx.currentTime + far / 90;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.createNoiseBuffer(3.6);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(muffled ? 300 : Math.max(400, 2200 - far * 18), at);
+    filter.frequency.exponentialRampToValueAtTime(60, at + 3);
+    const loud = (muffled ? 0.45 : 0.9) * (1 - far / 170);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, at);
+    gain.gain.linearRampToValueAtTime(loud, at + 0.03);
+    gain.gain.exponentialRampToValueAtTime(loud * 0.25, at + 0.35);
+    gain.gain.linearRampToValueAtTime(loud * 0.65, at + 0.75);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + 3.5);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    noise.start(at);
+    noise.stop(at + 3.6);
+  }
+
+  // A camera shutter: two short clicks.
+  playShutter() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    for (const at of [0, 0.09]) {
+      const now = this.ctx.currentTime + at;
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.createNoiseBuffer(0.04);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.3, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+      noise.connect(gain);
+      gain.connect(this.sfxGain);
+      noise.start(now);
+      noise.stop(now + 0.04);
+    }
+  }
+
   hum(name, { type, freq, cutoff, level, chop }) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     this.hums ||= new Map();

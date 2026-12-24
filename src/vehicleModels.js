@@ -1,6 +1,7 @@
 // Block-built models for the vehicles, with a rider on the seat. Every model
 // stands on y = 0 with its nose towards -z.
 import * as THREE from 'three';
+import { PAINTS } from './blocks.js';
 
 const RED = 0xc0392b, BLUE = 0x2980b9, DARK = 0x2b2b30, STEEL = 0x9fb4c4;
 const WOOD = 0x8a5a2b, GLASS = 0x8fd3ff, WHITE = 0xe8e8e8, YELLOW = 0xdcb42c;
@@ -51,7 +52,27 @@ function rider(y, z, standing = false) {
   return g;
 }
 
+// The colour that a tin of paint changes, for each vehicle.
+const PRIMARY = { bicycle: RED, scooter: BLUE, boat: WOOD, car: YELLOW, helicopter: RED, plane: RED, train: 0x2f6b4f };
+
 const BUILD = {
+  train(body, spin) {
+    const green = PRIMARY.train;
+    for (const x of [-0.36, 0.36]) for (const z of [-0.6, 0, 0.6]) wheel(body, spin, 0.2, x, z, 0.1);
+    box(body, 0.8, 0.14, 1.9, 0, 0.42, 0, DARK);
+    box(body, 0.62, 0.62, 1.05, 0, 0.8, -0.4, green);       // boiler
+    box(body, 0.66, 0.66, 0.08, 0, 0.8, -0.95, DARK);
+    box(body, 0.2, 0.45, 0.2, 0, 1.33, -0.72, DARK);        // chimney
+    box(body, 0.3, 0.08, 0.3, 0, 1.58, -0.72, DARK);
+    box(body, 0.14, 0.14, 0.05, 0, 0.95, -1.0, YELLOW);     // lamp
+    for (const x of [-0.42, 0.42]) {
+      box(body, 0.08, 0.6, 0.8, x, 0.8, 0.52, green);
+      for (const z of [0.15, 0.9]) box(body, 0.08, 1.0, 0.08, x, 1.6, z, DARK);
+    }
+    box(body, 0.92, 0.6, 0.08, 0, 0.8, 0.94, green);
+    box(body, 1.0, 0.1, 0.95, 0, 2.15, 0.52, green);        // cab roof
+    return rider(0.5, 0.5, true);
+  },
   bicycle(body, spin) {
     wheel(body, spin, 0.34, 0, -0.55, 0.08);
     wheel(body, spin, 0.34, 0, 0.55, 0.08);
@@ -132,12 +153,15 @@ const BUILD = {
   },
 };
 
-export function buildVehicle(type) {
+export function buildVehicle(type, paint = null) {
   const group = new THREE.Group();
   const body = new THREE.Group();
   const spinners = [];
   const person = BUILD[type](body, spinners, group);
   person.visible = false;
+  if (paint !== null && PAINTS[paint]) {
+    body.traverse((o) => { if (o.isMesh && o.material.color.getHex() === PRIMARY[type]) o.material.color.setHex(PAINTS[paint].color); });
+  }
   group.add(body, person);
   group.rotation.order = 'YXZ';
   return { group, body, rider: person, spinners };

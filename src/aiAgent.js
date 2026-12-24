@@ -121,7 +121,7 @@ export class AIAgent {
   async _queryGeminiLLM(userPrompt, apiKey, bx, by, bz) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
 
-    const systemPrompt = `You are a Master 3D Voxel Architect AI for Minecraft. Create human-grade, beautiful 3D structures with foundations, roof eaves, glass windows, entrance doors, and interior amenities.
+    const systemPrompt = `You are a Master 3D Voxel Architect AI for Gridstead, a block-building game. Create human-grade, beautiful 3D structures with foundations, roof eaves, glass windows, entrance doors, and interior amenities.
 
 Available Block IDs:
 1: GRASS, 2: DIRT, 3: STONE, 4: SAND, 5: WATER, 6: WOOD (Oak Logs), 7: LEAVES, 8: SNOW, 10: GLASS, 11: BRICK, 12: PLANKS, 13: COBBLE, 14: CACTUS, 15: RED_FLOWER, 16: YELLOW_FLOWER, 21: COAL_ORE, 22: IRON_ORE, 23: GOLD_ORE, 24: DIAMOND_ORE, 25: CRAFTING_TABLE.

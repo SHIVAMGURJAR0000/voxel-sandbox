@@ -1,9 +1,26 @@
 // World & Player Persistence Manager
 
-const STORAGE_KEY_WORLD = 'voxel_minecraft_world_edits';
-const STORAGE_KEY_PLAYER = 'voxel_minecraft_player_state';
-const STORAGE_KEY_CHESTS = 'voxel_minecraft_chests';
-const STORAGE_KEY_SIGNS = 'voxel_minecraft_signs';
+const STORAGE_KEY_WORLD = 'voxel_world_edits';
+const STORAGE_KEY_PLAYER = 'voxel_player_state';
+const STORAGE_KEY_CHESTS = 'voxel_chests';
+const STORAGE_KEY_SIGNS = 'voxel_signs';
+
+// Saves made before the game was renamed move across to the keys above.
+for (const key of [STORAGE_KEY_WORLD, STORAGE_KEY_PLAYER, STORAGE_KEY_CHESTS, STORAGE_KEY_SIGNS]) {
+  try {
+    const old = key.replace('voxel_', 'voxel_minecraft_');
+    const saved = localStorage.getItem(old);
+    if (saved === null) continue;
+    if (localStorage.getItem(key) === null) {
+      localStorage.removeItem(old); // free the room first: a world can be large
+      try { localStorage.setItem(key, saved); } catch (e) { localStorage.setItem(old, saved); throw e; }
+    }
+  } catch (e) {
+    console.warn('[storage] could not move an old save:', e);
+  }
+}
+const STORAGE_KEY_PETS = 'voxel_pets';
+const STORAGE_KEY_ORDERS = 'voxel_village_orders';
 
 export class StorageManager {
   constructor() {
@@ -84,6 +101,26 @@ export class StorageManager {
     catch (e) { console.warn('Failed to persist signs:', e); }
   }
 
+  // Solo-play tamed dogs.
+  getPets() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY_PETS)) || []; } catch { return []; }
+  }
+
+  savePets(pets) {
+    try { localStorage.setItem(STORAGE_KEY_PETS, JSON.stringify(pets)); }
+    catch (e) { console.warn('Failed to persist dogs:', e); }
+  }
+
+  // How many orders each village has had filled.
+  getOrders() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY_ORDERS)) || []; } catch { return []; }
+  }
+
+  saveOrders(levels) {
+    try { localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(levels)); }
+    catch (e) { console.warn('Failed to persist village orders:', e); }
+  }
+
   // `persist: false` lets a caller making many edits write them out once.
   saveBlockEdit(wx, wy, wz, blockId, persist = true) {
     const cx = Math.floor(wx / 16);
@@ -151,6 +188,9 @@ export class StorageManager {
       localStorage.removeItem(STORAGE_KEY_PLAYER);
       localStorage.removeItem(STORAGE_KEY_CHESTS);
       localStorage.removeItem(STORAGE_KEY_SIGNS);
+      localStorage.removeItem(STORAGE_KEY_PETS);
+      localStorage.removeItem(STORAGE_KEY_ORDERS);
+      localStorage.removeItem('voxel_map');
       this.chests = {};
       this.modifiedBlocks.clear();
     } catch (e) {

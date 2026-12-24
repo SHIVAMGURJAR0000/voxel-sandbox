@@ -6,7 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { World, CHUNK_SIZE, getAtlasTexture, getTileIndex, getTileCanvas, ARENA_BX, ARENA_BZ, TILE, GrassOverlay, TAJ_SITE, TAJ_CHUNKS, VILLAGE_TARGETS, VILLAGE_SEED } from './world.js';
 import { Player } from './player.js';
 import { BLOCK, getBlock, getBlockColor, isSolid, isWater, selectionBoxes, VILLAGER_PROFESSIONS } from './blocks.js';
-import { DayNight, Clouds } from './sky.js';
+import { DayNight } from './sky.js';
 import { MobManager } from './mobs.js';
 import { ParticleSystem } from './particles.js';
 import { audio } from './audio.js';
@@ -17,6 +17,7 @@ import { storage } from './storage.js';
 import { AIAgent } from './aiAgent.js';
 import { NetClient } from './net.js';
 import { RemotePlayer } from './remotePlayer.js';
+import { buildAvatar, poseAvatar, buildFirstPersonArm, holdInFirstPerson, disposeModel, DEFAULT_SHIRT } from './avatar.js';
 import { Guide } from './guide.js';
 import { Compass } from './compass.js';
 import { Sounds } from './sounds.js';
@@ -24,8 +25,16 @@ import { perfRecord, PERF_ENABLED } from './perf.js';
 import { Creation } from './creation.js';
 import { Video } from './video.js';
 import { Vehicles } from './vehicles.js';
+import { Rain } from './rain.js';
+import { Fishing } from './fishing.js';
+import { WorldMap } from './worldMap.js';
+import { VIEW_DISTANCE } from './chunkConsts.js';
 
-const VIEW_DISTANCE = 6;
+// Built before the game starts. The rest of VIEW_DISTANCE fills in while playing.
+const SWING_S = 0.3; // one swing of the arm
+const START_DISTANCE = 6;
+// Milliseconds a frame that may go into making far chunks.
+const CHUNK_BUDGET_MS = 8;
 // Fog must be fully opaque by the time a chunk is streamed in/out (at
 // VIEW_DISTANCE * CHUNK_SIZE, see generateInitialChunks/updateStreamedChunks)
 // or terrain visibly "pops"/materializes through a translucent haze instead
@@ -34,6 +43,16 @@ const VIEW_DISTANCE = 6;
 // atmospheric fade instead of an abrupt wall.
 const FOG_NEAR = (VIEW_DISTANCE - 2) * CHUNK_SIZE;
 const FOG_FAR = VIEW_DISTANCE * CHUNK_SIZE;
+// What F switches to: a thinner haze, still closed before the edge of the loaded world.
+const FOG_NEAR_CLEAR = (VIEW_DISTANCE - 0.75) * CHUNK_SIZE;
+
+// Fog by distance along the ground. three.js measures straight ahead only, which
+// leaves the sides of a wide screen clear right up to where the world stops.
+THREE.ShaderChunk.fog_vertex = `
+#ifdef USE_FOG
+  vFogDepth = length((mvPosition.xyz * mat3(viewMatrix)).xz);
+#endif
+`;
 
 // Below this, villagers refuse to trade with you (see
 // renderVillagerTradeModal) - attacking one costs REPUTATION_HIT_PER_ATTACK.
@@ -118,7 +137,6 @@ class Game {
     this.composer.addPass(new OutputPass());
 
     this.dayNight = new DayNight(this.scene, this.renderer);
-    this.clouds = new Clouds(this.scene);
 
     this.world = new World(this.scene);
     if (PERF_ENABLED && window.__perf) window.__perf.world = this.world; // for console debugging with ?perf
@@ -149,7 +167,7 @@ class Game {
     this.gameMode = 'survival';
 
     // Villager reputation: a single global counter (not per-village like
-    // real Minecraft - simpler, and there's no per-village identity tracked
+    // some games - simpler, and there's no per-village identity tracked
     // anywhere else in this codebase either). Starts neutral; attacking any
     // villager lowers it (see handleMeleeAttack), and villagers refuse to
     // trade with you below REPUTATION_TRADE_THRESHOLD (see
@@ -158,7 +176,7 @@ class Game {
     this._activeTradeVillager = null;
 
     // First-person held block + outline + break overlay
-    this.held = this._buildHeldBlock();
+    this.viewMode = 0; // on foot: 0 first person, 1 from behind, 2 from the front (V)
     this.outline = this._buildOutline();
     this.breakOverlay = this._buildBreakOverlay();
     this._tmpDir = new THREE.Vector3();
@@ -201,34 +219,12 @@ class Game {
     this.compass = new Compass(this);
     this.sounds = new Sounds(this);
     this.video = new Video(this);
+    this.rain = new Rain(this.scene);
+    this.fishing = new Fishing(this);
+    this.worldMap = new WorldMap(this);
+    this.emote = null;       // { kind: 1 wave | 2 dance, t }
+    this._photo = false;     // take the picture on the next frame
     this.items.onPickup = () => this.updateHotbarUI();
-  }
-
-  _buildHeldBlock() {
-    const group = new THREE.Group();
-    const skinMat = new THREE.MeshLambertMaterial({ color: 0xdfb896 });
-    const sleeveMat = new THREE.MeshLambertMaterial({ color: 0x4a7a9a });
-
-    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.06), sleeveMat);
-    forearm.position.set(-0.15, -0.22, 0.0);
-    group.add(forearm);
-
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.06), skinMat);
-    hand.position.set(-0.15, -0.34, 0.02);
-    group.add(hand);
-
-    const fingerMat = new THREE.MeshLambertMaterial({ color: 0xd4a882 });
-    for (let i = -1; i <= 1; i++) {
-      const finger = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.04, 0.015), fingerMat);
-      finger.position.set(-0.15 + i * 0.02, -0.39, 0.04);
-      group.add(finger);
-    }
-
-    group.visible = false;
-    this.scene.add(group);
-    group.userData.hand = hand;
-    group.userData.forearm = forearm;
-    return group;
   }
 
   _buildOutline() {
@@ -377,6 +373,7 @@ class Game {
     this.player.fallDistance = 0;
 
     this.mobs.spawnNear(this.player.position, 10);
+    this.restoreDogs();
     this.updateHotbarUI();
     this.lastTime = performance.now();
     this.loop();
@@ -389,8 +386,8 @@ class Game {
   async generateInitialChunks() {
     const [pcx, pcz] = this.world.worldToChunk(80, 80);
     const chunks = [];
-    for (let dx = -VIEW_DISTANCE; dx <= VIEW_DISTANCE; dx++) {
-      for (let dz = -VIEW_DISTANCE; dz <= VIEW_DISTANCE; dz++) {
+    for (let dx = -START_DISTANCE; dx <= START_DISTANCE; dx++) {
+      for (let dz = -START_DISTANCE; dz <= START_DISTANCE; dz++) {
         chunks.push([pcx + dx, pcz + dz]);
       }
     }
@@ -442,7 +439,7 @@ class Game {
         this.toggleAiModal();
       }
       if (e.code === 'KeyR' && !this.vehicles.active) this.player.toggleFly();
-      if (e.code === 'KeyV') this.vehicles.toggleView();
+      if (e.code === 'KeyV') { if (this.vehicles.active) this.vehicles.toggleView(); else this.cycleView(); }
       if (e.code === 'KeyH') this.showHelp();
       if (e.code === 'KeyM') this.toggleChat();
       if (e.code === 'KeyG') this.guide.toggle();
@@ -453,6 +450,13 @@ class Game {
       }
       if (e.code === 'KeyF') this.toggleFog();
       if (e.code === 'KeyT') this.dayNight.t = 0.49;
+      if (this._playing && !e.ctrlKey && !e.metaKey) {
+        if (e.code === 'KeyN') this.worldMap.toggle();
+        if (e.code === 'KeyY') this.creation.toggleRain();
+        if (e.code === 'KeyZ') this.startEmote(1);
+        if (e.code === 'KeyX') this.startEmote(2);
+        if (e.code === 'KeyO') this._photo = true;
+      }
       if (e.code === 'Enter' || e.code === 'NumpadEnter') this.openChatInput();
       if (e.code === 'BracketLeft') this.adjustSensitivity(-0.15);
       if (e.code === 'BracketRight') this.adjustSensitivity(0.15);
@@ -522,6 +526,7 @@ class Game {
       audio.ensureContext();
       if (!document.pointerLockElement && !this._mouseLookActive) return;
       this._mouseDown = { button: e.button };
+      this._swingLeft = SWING_S;
     });
 
     document.addEventListener('mouseup', (e) => {
@@ -579,10 +584,7 @@ class Game {
   }
 
   toggleFog() {
-    this.fogEnabled = !this.fogEnabled;
-    this.scene.fog = this.fogEnabled
-      ? new THREE.Fog(0x87b9ff, FOG_NEAR, FOG_FAR)
-      : null;
+    this.fogEnabled = !this.fogEnabled; // the loop picks the distances
   }
 
   markAroundDirty(wx, wz) {
@@ -603,6 +605,9 @@ class Game {
   // server's shared diff log when in multiplayer.
   applyKnownEditsToChunk(chunk) {
     if (!this.multiplayer) {
+      // Keep the chunk as it was made: a room joined next must not show what
+      // was built in solo play.
+      if (storage.modifiedBlocks.has(`${chunk.cx},${chunk.cz}`)) chunk.beforeSolo ||= chunk.blocks.slice();
       storage.applyEditsToChunk(chunk);
       return;
     }
@@ -638,8 +643,14 @@ class Game {
   applyPendingEditsToLoadedChunks() {
     for (const [, chunk] of this.world.chunks) {
       const edits = this.pendingEdits.get(`${chunk.cx},${chunk.cz}`);
-      if (!edits) continue;
-      for (const [bKey, blockId] of edits.entries()) {
+      const solo = chunk.beforeSolo;
+      if (solo) { // take the solo world's blocks out again
+        chunk.blocks.set(solo);
+        chunk.beforeSolo = null;
+        chunk._emits = undefined;
+      }
+      if (!edits && !solo) continue;
+      for (const [bKey, blockId] of edits?.entries() || []) {
         const [lx, y, lz] = bKey.split(',').map(Number);
         chunk.setBlock(lx, y, lz, blockId);
       }
@@ -745,7 +756,8 @@ class Game {
         } else {
           rp.setTarget(msg.x, msg.y, msg.z, msg.yaw);
         }
-        rp.setRide(msg.ride);
+        rp.setRide(msg.ride, msg.paint);
+        rp.setAction(msg.pitch, msg.held, msg.swing, msg.emote);
       },
       onBlockChange: (msg) => this.applyRemoteBlockChange(msg.x, msg.y, msg.z, msg.blockId),
       onChat: (msg) => this.addNetworkChatMessage(msg.username, msg.text),
@@ -811,7 +823,10 @@ class Game {
     // drop any locally-spawned decorative mobs and seed from its snapshot,
     // then let onMobSpawn/onMobsUpdate/onMobDespawn keep it in sync.
     this.mobs.setNetworked(true);
-    for (const m of welcome.mobs || []) this.mobs.netSpawn(m.id, m.mobType, m.x, m.y, m.z, m.yaw, m.baby);
+    for (const m of welcome.mobs || []) {
+      this.mobs.netSpawn(m.id, m.mobType, m.x, m.y, m.z, m.yaw, m.baby);
+      if (m.tamed) this.mobs.netMobs.get(m.id)?.setTame(m.mine, m.sitting);
+    }
     this.creation.onWelcome(welcome);
     if (typeof welcome.t === 'number') this.dayNight.setTime(welcome.t);
     if (mode === 'arcade') {
@@ -822,7 +837,7 @@ class Game {
       // backed - see server/index.js's player_profiles) - previously every
       // survival multiplayer join started fresh at world.findSpawn() no
       // matter how many times you'd played before, unlike a real
-      // dedicated Minecraft server that logs you back in where you left.
+      // dedicated game server that logs you back in where you left.
       const s = welcome.spawnPos;
       this.player.position.set(s.x, s.y, s.z);
       this.player.yaw = s.yaw || 0;
@@ -831,6 +846,36 @@ class Game {
     }
     this.updatePlayersOnlineHud();
     return welcome;
+  }
+
+  // Your dogs are where you left them; with none yet, a wild one waits nearby.
+  restoreDogs() {
+    const saved = storage.getPets();
+    for (const d of saved) this.mobs.spawnDog(d.x, d.y, d.z, true, d.sitting);
+    if (saved.length) return;
+    const p = this.player.position;
+    this.mobs.spawnDog(p.x + 3, p.y + 1, p.z - 5);
+  }
+
+  startEmote(kind) {
+    if (this.vehicles.active || this.player.isDead) return;
+    this.emote = this.emote?.kind === kind ? null : { kind, t: 0 };
+  }
+
+  // What the canvas shows right now, saved as a picture file.
+  takePhoto() {
+    this._photo = false;
+    const link = document.createElement('a');
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    link.download = `voxel-photo-${stamp}.png`;
+    link.href = this.renderer.domElement.toDataURL('image/png');
+    link.click();
+    audio.playShutter();
+    const flash = document.getElementById('photoFlash');
+    flash?.classList.remove('flash');
+    void flash?.offsetWidth; // restart the animation
+    flash?.classList.add('flash');
+    this.creation.say('Photo saved to your downloads.');
   }
 
   async beginPlay() {
@@ -1292,7 +1337,7 @@ class Game {
 
     this.aiAgent.onStartCallback = (name, x, y, z, totalSteps) => {
       this.addChatMessage(
-        'Stevie AI 🤖',
+        'Foreman AI 🤖',
         `Understood! Building <b>${name}</b> at X: ${x}, Y: ${y}, Z: ${z} (${totalSteps} blocks).`,
         'agent'
       );
@@ -1302,14 +1347,14 @@ class Game {
       if (statusBar) statusBar.classList.remove('hidden');
       if (statusText) statusText.textContent = `🤖 ${name}: ${pct}% complete`;
       if (pct === 50) {
-        this.addChatMessage('Stevie AI 🤖', `Progress 50%: Building structure framework...`, 'agent');
+        this.addChatMessage('Foreman AI 🤖', `Progress 50%: Building structure framework...`, 'agent');
       }
     };
 
     this.aiAgent.onCompleteCallback = (name, loc) => {
       if (statusText) statusText.textContent = `✓ 🤖 ${name}: Complete!`;
       this.addChatMessage(
-        'Stevie AI 🤖',
+        'Foreman AI 🤖',
         `✅ Finished <b>${name}</b> at X: ${loc?.x || 0}, Y: ${loc?.y || 0}, Z: ${loc?.z || 0}!`,
         'success'
       );
@@ -1689,7 +1734,7 @@ class Game {
     if (item) slot.title = getBlock(item.id)?.name || '';
     const click = (right, shift = false) => {
       // Shift-click an armor item to equip it instead of just picking it up
-      // onto the cursor - mirrors vanilla Minecraft's shift-click-to-equip.
+      // onto the cursor - the usual shift-click-to-equip.
       const clicked = this.inventory.slots[index];
       if (shift && clicked && getBlock(clicked.id)?.isArmor) this.inventory.equipArmorFromSlot(index);
       else this.creation.clickSlot(this.inventory.slots, index, right);
@@ -1748,19 +1793,32 @@ class Game {
 
   updateStreamedChunks() {
     const [pcx, pcz] = this.world.worldToChunk(this.player.position.x, this.player.position.z);
-    if (pcx === this._lastPlayerChunk[0] && pcz === this._lastPlayerChunk[1]) return;
+    // The Taj, villages and arena stay in memory however far away they are. Draw
+    // them only within view, or they hang in the sky with nothing around them.
+    for (const chunk of this.world.chunks.values()) {
+      const rings = Math.max(Math.abs(chunk.cx - pcx), Math.abs(chunk.cz - pcz));
+      for (const mesh of [chunk.mesh, chunk.waterMesh, chunk.cutoutMesh]) if (mesh) mesh.visible = rings <= VIEW_DISTANCE;
+      // The shadow map reaches about 55 blocks (sky.js): drawing farther chunks
+      // into it costs as much as drawing them, for shadows nobody sees.
+      for (const mesh of [chunk.mesh, chunk.cutoutMesh]) if (mesh) mesh.castShadow = rings <= 4;
+    }
+    if (pcx === this._lastPlayerChunk[0] && pcz === this._lastPlayerChunk[1]) {
+      this.makeWantedChunks();
+      return;
+    }
     this._lastPlayerChunk = [pcx, pcz];
 
+    this._wanted = []; // [cx, cz, rings away], farthest first so that pop() takes the nearest
     for (let dx = -VIEW_DISTANCE; dx <= VIEW_DISTANCE; dx++) {
       for (let dz = -VIEW_DISTANCE; dz <= VIEW_DISTANCE; dz++) {
         const cx = pcx + dx, cz = pcz + dz;
-        if (!this.world.getChunk(cx, cz)) {
-          const c = this.world.ensureChunk(cx, cz);
-          this.applyKnownEditsToChunk(c);
-          this.world.requestChunkBuild(c);
-        }
+        const c = this.world.getChunk(cx, cz);
+        if (!c) this._wanted.push([cx, cz, Math.max(Math.abs(dx), Math.abs(dz))]);
+        else if (c.dirty) this.world.requestChunkBuild(c); // made elsewhere and never drawn
       }
     }
+    this._wanted.sort((a, b) => b[2] - a[2]);
+    this.makeWantedChunks();
     const unloadDist = VIEW_DISTANCE + 1;
     for (const [key, chunk] of this.world.chunks) {
       const inArena = chunk.cx >= ARENA_CHUNK_MIN_CX && chunk.cx <= ARENA_CHUNK_MAX_CX &&
@@ -1776,6 +1834,29 @@ class Game {
       if (Math.abs(chunk.cx - pcx) > unloadDist || Math.abs(chunk.cz - pcz) > unloadDist) {
         this.world.unloadChunk(key, chunk);
       }
+    }
+  }
+
+  // The ground close by is made at once, since the player stands on it. Farther
+  // chunks take a few milliseconds a frame, so a long view does not stall the game.
+  makeWantedChunks() {
+    const start = performance.now();
+    let made = 0;
+    while (this._wanted?.length) {
+      const [cx, cz, rings] = this._wanted[this._wanted.length - 1];
+      if (rings > 2 && made && performance.now() - start > CHUNK_BUDGET_MS) return;
+      this._wanted.pop();
+      if (this.world.getChunk(cx, cz)) continue;
+      const chunk = this.world.ensureChunk(cx, cz);
+      this.applyKnownEditsToChunk(chunk);
+      this.world.requestChunkBuild(chunk);
+      // A neighbour drawn before this chunk existed has a wall along the shared
+      // edge, which shows through water: draw it again.
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const next = this.world.getChunk(cx + dx, cz + dz);
+        if (next?.mesh) { next.dirty = true; this.world.requestChunkBuild(next); }
+      }
+      made++;
     }
   }
 
@@ -1835,6 +1916,16 @@ class Game {
     }
   }
 
+  _statBar(id, value, max) {
+    const bar = document.getElementById(id);
+    const shown = Math.max(0, Math.ceil(value));
+    if (bar._shown === shown) return; // touch the page only when it changes
+    bar._shown = shown;
+    bar.querySelector('i').style.width = `${Math.min(100, (shown / max) * 100)}%`;
+    bar.querySelector('.stat-value').textContent = shown;
+    bar.classList.toggle('low', shown <= max * 0.3);
+  }
+
   updateHud() {
     this.updateDamageFeedback();
     document.getElementById('fps').textContent = this.currentFps;
@@ -1849,44 +1940,12 @@ class Game {
     const gameModeEl = document.getElementById('gameModeText');
     if (gameModeEl) gameModeEl.textContent = this.gameMode.toUpperCase();
 
-    // Render Hearts
-    const heartsEl = document.getElementById('hearts');
-    if (heartsEl) {
-      let heartsHtml = '';
-      const totalHearts = Math.ceil(this.player.maxHealth / 2);
-      const currentHearts = Math.ceil(this.player.health / 2);
-      for (let i = 0; i < totalHearts; i++) {
-        heartsHtml += i < currentHearts ? '❤️' : '🖤';
-      }
-      heartsEl.innerHTML = heartsHtml;
-    }
-
-    // Render Hunger
-    const hungerEl = document.getElementById('hunger');
-    if (hungerEl) {
-      let hungerHtml = '';
-      const totalHunger = Math.ceil(this.player.maxHunger / 2);
-      const currentHunger = Math.ceil(this.player.hunger / 2);
-      for (let i = 0; i < totalHunger; i++) {
-        hungerHtml += i < currentHunger ? '🍗' : '🦴';
-      }
-      hungerEl.innerHTML = hungerHtml;
-    }
-
-    // Render Oxygen Bubbles
-    const oxygenEl = document.getElementById('oxygen');
-    if (oxygenEl) {
-      if (this.player.isSubmerged) {
-        let oxyHtml = '';
-        const bubbles = Math.ceil(this.player.oxygen / 2);
-        for (let i = 0; i < 10; i++) {
-          oxyHtml += i < bubbles ? '🫧' : '';
-        }
-        oxygenEl.innerHTML = oxyHtml;
-      } else {
-        oxygenEl.innerHTML = '';
-      }
-    }
+    // Health, energy and (under water) air, each as one bar.
+    const player = this.player;
+    this._statBar('healthBar', player.health, player.maxHealth);
+    this._statBar('energyBar', player.hunger, player.maxHunger);
+    document.getElementById('airBar').classList.toggle('hidden', !player.isSubmerged);
+    if (player.isSubmerged) this._statBar('airBar', player.oxygen, 20);
 
     // Underwater visual effect
     const waterOverlay = document.getElementById('underwaterOverlay');
@@ -1978,11 +2037,14 @@ class Game {
     // main thread and the old 1-per-frame budget still applies.
     this.world.processBuildQueue(this.world.meshInWorkers ? 3 : 1);
     this.grassOverlay.update(this.player.position, this._totalTime);
+    const weather = this._playing && this.creation.raining && !this.arcadeMode;
+    this.dayNight.rain = weather || this.rain.level > 0.15; // the clouds stay until the rain has eased
+    this.dayNight.flash = this.rain.flash;
     this.dayNight.update(dt, this.player.position);
-    this.clouds.update(dt, this.player.position, this.dayNight.sun.intensity);
+    this.rain.update(dt, this.world, this.camera.position, weather, this.dayNight.overcast);
 
     // Dynamic underwater fog tint
-    if (this.fogEnabled && this.scene.fog) {
+    if (this.scene.fog) {
       if (this.player.isSubmerged) {
         this.scene.fog.color.setHex(0x103a66);
         this.scene.fog.near = 2;
@@ -1991,12 +2053,13 @@ class Game {
         // Color is left alone here - dayNight.update() above already sets
         // scene.fog.color every frame for the day/night cycle; only the
         // underwater branch needs to override it.
-        this.scene.fog.near = FOG_NEAR;
-        this.scene.fog.far = FOG_FAR;
+        // Heavy rain hides the distance.
+        this.scene.fog.near = (this.fogEnabled ? FOG_NEAR : FOG_NEAR_CLEAR) * (1 - 0.75 * this.rain.level);
+        this.scene.fog.far = FOG_FAR * (1 - 0.25 * this.rain.level);
       }
     }
 
-    if (this._playing) this.mobs.update(dt, this.player, this.dayNight.sun.intensity);
+    if (this._playing) this.mobs.update(dt, this.player, this.dayNight.daylight);
 
     if (this.multiplayer && this.net) {
       for (const rp of this.remotePlayers.values()) rp.update(dt);
@@ -2005,7 +2068,8 @@ class Game {
         this._netSendTimer = 0;
         const ride = this.vehicles.active;
         this.net.sendPlayerState(this.player.position.x, this.player.position.y, this.player.position.z,
-          ride ? ride.heading : this.player.yaw, this.player.pitch, ride?.type);
+          ride ? ride.heading : this.player.yaw, this.player.pitch, ride?.type,
+          this.inventory.getSelectedItem()?.id || 0, this._swingLeft > 0, ride?.paint ?? null, this.emote?.kind || 0);
       }
     }
 
@@ -2017,6 +2081,8 @@ class Game {
     this.furnace.update(dt);
     this.creation.update(dt);
     this.video.update(dt);
+    this.fishing.update(dt);
+    if (this._playing) this.worldMap.update(dt);
     if (!document.getElementById('furnaceModal')?.classList.contains('hidden')) {
       this.renderFurnaceModal();
     }
@@ -2027,9 +2093,10 @@ class Game {
     this.handleMining(dt);
     this.updateTargetingVisuals();
     this.updateHud();
-    this.updateHeldBlockPose();
+    this.updateBody(dt);
 
-    this.composer.render();
+    this.renderView();
+    if (this._photo) this.takePhoto(); // straight after drawing, while the picture is still there
     this.video.capture(dt, this.renderer.domElement);
   }
 
@@ -2145,6 +2212,7 @@ class Game {
       if (proj < 0 || proj > maxDist) continue;
       const closest = origin.clone().addScaledVector(dir, proj);
       if (closest.distanceTo(center) < 0.9 && proj < bestDist) {
+        if (mob.mine && this._mouseDown?.button !== 2) continue; // swings and shots go past your own dog
         best = { mob, id: mob.netId };
         bestDist = proj;
       }
@@ -2252,7 +2320,7 @@ class Game {
     // villager standing in open air wouldn't be hit by that at all, or
     // worse, whatever block is behind them would be targeted instead.
     if (this.handleVillagerInteract()) return;
-    if (this._mouseDown.button === 2 && (this.creation.tryFeed() || this.creation.tryBucket())) { this._mouseDown = null; return; }
+    if (this._mouseDown.button === 2 && (this.creation.tryFeed() || this.fishing.use() || this.creation.tryBucket())) { this._mouseDown = null; return; }
     const target = this.player.getTargetBlock();
     if (!target) {
       this.breakOverlay.visible = false;
@@ -2346,34 +2414,97 @@ class Game {
     this.outline.position.set(target.x + (min[0] + max[0]) / 2, target.y + (min[1] + max[1]) / 2, target.z + (min[2] + max[2]) / 2);
   }
 
-  updateHeldBlockPose() {
-    this.held.visible = !this.vehicles.active;
-    this.held.position.copy(this.camera.position);
-    const dir = this._tmpDir;
-    this.camera.getWorldDirection(dir);
-    const right = this._tmpRight;
-    right.crossVectors(dir, this.camera.up).normalize();
-    const up = this.camera.up;
+  cycleView() {
+    this.viewMode = (this.viewMode + 1) % 3;
+    this.creation.say(['Camera: your eyes', 'Camera: behind you', 'Camera: in front of you'][this.viewMode]);
+  }
 
-    this.held.position.addScaledVector(dir, 0.4);
-    this.held.position.addScaledVector(right, 0.15);
-    this.held.position.addScaledVector(up, -0.25);
-
-    const hSpeed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
-    let armAngle = 0;
-    if (this.player.onGround && hSpeed > 0.1) {
-      const phase = this._totalTime * hSpeed * 6;
-      armAngle = Math.sin(phase) * 0.12;
+  // Your arm (first person) or your whole body (third person), with what you hold.
+  updateBody(dt) {
+    const shirt = this._hubJoin?.skin || DEFAULT_SHIRT;
+    if (this._shirt !== shirt) {
+      for (const old of [this.avatar?.group, this.arm?.group]) if (old) { this.scene.remove(old); disposeModel(old); }
+      this.avatar = buildAvatar(shirt);
+      this.arm = buildFirstPersonArm(shirt);
+      this.scene.add(this.avatar.group, this.arm.group);
+      this._shirt = shirt;
     }
 
-    this.held.quaternion.copy(this.camera.quaternion);
-    const armRot = new THREE.Quaternion();
-    armRot.setFromEuler(new THREE.Euler(
-      this.player.pitch * 0.3 + armAngle,
-      0,
-      -armAngle * 0.4
-    ));
-    this.held.quaternion.multiply(armRot);
+    const held = this.inventory.getSelectedItem()?.id || 0;
+    if (this._mouseDown?.button === 0 && this.breakingBlock && !(this._swingLeft > 0)) this._swingLeft = SWING_S;
+    this._swingLeft = Math.max(0, (this._swingLeft || 0) - dt);
+    const swing = this._swingLeft > 0 ? 1 - this._swingLeft / SWING_S : 0;
+    const speed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+    const grounded = this.player.onGround && !this.player.flying;
+    const onFoot = !this.vehicles.active && this._playing;
+    // A wave ends by itself; a dance also ends when you walk off.
+    if (this.emote) {
+      this.emote.t += dt;
+      if (!onFoot || this.player.isDead || speed > 1.5 || this.emote.t > (this.emote.kind === 1 ? 3 : 10)) this.emote = null;
+    }
+    // You see your own wave or dance from the front.
+    const view = this.emote && this.viewMode === 0 ? 2 : this.viewMode;
+    this._front = view === 2;
+    const third = onFoot && view > 0 && !this.player.isDead;
+
+    this.avatar.group.visible = third;
+    if (third) {
+      this.avatar.group.position.copy(this.player.position);
+      this.avatar.group.rotation.y = this.player.yaw;
+      poseAvatar(this.avatar, dt, { speed, pitch: this.player.pitch, swing, held, grounded, emote: this.emote?.kind });
+    }
+
+    const crosshair = document.getElementById('crosshair');
+    if (crosshair) crosshair.style.visibility = third && this._front ? 'hidden' : '';
+
+    const arm = this.arm.group;
+    arm.visible = onFoot && !third && !this.player.isDead;
+    if (!arm.visible) return;
+    holdInFirstPerson(this.arm, held);
+    // Drawn small and close: it looks the same, and it does not poke into walls.
+    arm.position.copy(this.camera.position);
+    arm.quaternion.copy(this.camera.quaternion);
+    arm.scale.setScalar(0.4);
+    const strike = Math.sin(swing * Math.PI);
+    // The wrist flicks a tool forward; a gun only kicks up.
+    this.arm.holder.rotation.x = this.arm.holder.userData.kind === 'gun' ? strike * 0.12 : -strike * 1.0;
+    const bob = grounded && speed > 0.1 ? Math.sin(this._totalTime * speed * 2.2) * 0.008 : 0;
+    arm.translateX(-strike * 0.06);
+    arm.translateY(bob - strike * 0.02);
+    arm.translateZ(-strike * 0.05);
+    arm.rotateX(-strike * 0.12);
+  }
+
+  // Third person: the camera is pulled back for the picture only. Aiming and mining still start at your eyes.
+  renderView() {
+    if (!this.avatar.group.visible) { this.composer.render(); return; }
+    const camera = this.camera;
+    const eye = camera.position.clone();
+    const facing = camera.quaternion.clone();
+    const look = camera.getWorldDirection(new THREE.Vector3());
+    const front = this._front;
+    const offset = look.clone().multiplyScalar(front ? 3.5 : -4);
+    if (!front) offset.y += 0.9;
+    const want = offset.length();
+    offset.normalize();
+    // Stop short of walls and hills.
+    const at = new THREE.Vector3();
+    let distance = 0;
+    while (distance < want) {
+      at.copy(eye).addScaledVector(offset, distance + 0.35);
+      if (isSolid(this.world.getBlockAt(Math.floor(at.x), Math.floor(at.y), Math.floor(at.z)))) break;
+      distance += 0.1;
+    }
+    this.avatar.group.visible = distance > 0.7;
+    camera.position.copy(eye).addScaledVector(offset, distance);
+    // Behind: the crosshair stays on what you are aiming at. In front: looks at you.
+    const aim = eye.clone();
+    if (front) aim.y -= 0.35; else aim.addScaledVector(look, 5);
+    camera.lookAt(aim);
+    this.composer.render();
+    camera.position.copy(eye);
+    camera.quaternion.copy(facing);
+    camera.updateMatrixWorld();
   }
 }
 

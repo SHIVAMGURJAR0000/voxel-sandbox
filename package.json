@@ -1,5 +1,5 @@
 {
-  "name": "minecraft-clone",
+  "name": "gridstead",
   "version": "1.0.0",
   "description": "A 3D voxel sandbox game built with Three.js and Vite.",
   "private": true,

@@ -14,6 +14,9 @@ function rideSound(ride) {
   if (ride.has('rotor')) {
     return ride.spin > 0.1 ? { type: 'sawtooth', freq: 40 + ride.spin * 15, cutoff: 500, level: 0.22 * ride.spin, chop: 6 + ride.spin * 8 } : null;
   }
+  if (ride.has('steam')) { // chuff chuff, quicker as it speeds up
+    return ride.empty ? null : { type: 'sawtooth', freq: 48, cutoff: 650, level: 0.05 + speed * 0.007, chop: 2 + speed };
+  }
   if (!ride.has('motor') || ride.empty) return null;
   if (ride.has('wings')) return { type: 'sawtooth', freq: 70 + speed * 6, cutoff: 700, level: 0.06 + speed * 0.006, chop: 24 };
   return { type: 'triangle', freq: 90 + speed * 22, cutoff: 1500, level: 0.04 + speed * 0.008, chop: 0 };

@@ -9,12 +9,12 @@ const RAW = new Map([
   ['WOOD', 'chop a tree'], ['SAND', 'dig at a beach or desert'], ['GRAVEL', 'dig underground'],
   ['COBBLE', 'mine stone'], ['COAL', 'mine underground'], ['IRON', 'mine with a stone pickaxe'],
   ['GOLD', 'mine deep with an iron pickaxe'], ['DIAMOND', 'mine very deep with an iron pickaxe'],
-  ['WIRE', 'mine redstone ore with an iron pickaxe'], ['COPPER_ORE', 'mine with a stone pickaxe'],
+  ['WIRE', 'mine signal ore with an iron pickaxe'], ['COPPER_ORE', 'mine with a stone pickaxe'],
   ['LIMESTONE', 'mine underground'], ['CLAY', 'dig near water'], ['WOOL', 'from sheep'], ['LEATHER', 'from cows'],
   ['WHEAT', 'grow it on farmland'], ['WHEAT_SEEDS', 'cut tall grass'], ['CARROT', 'grow it on farmland'],
   ['RED_FLOWER', 'pick it'], ['YELLOW_FLOWER', 'pick it'], ['CACTUS', 'from the desert'], ['LEAVES', 'from trees'],
   ['DIRT', 'dig'], ['APPLE', 'from leaves'], ['RAW_MEAT', 'from animals'], ['SNOW', 'from cold places'],
-  ['ICE', 'from cold places'], ['SAPLING', 'from leaves'],
+  ['ICE', 'from cold places'], ['SAPLING', 'from leaves'], ['RAW_FISH', 'fish in water with a rod'],
 ].map(([name, hint]) => [B[name].id, hint]));
 
 const machineBlock = (type) => Object.values(B).find((b) => b.machine === type);

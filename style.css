@@ -141,19 +141,25 @@ canvas { display: block; }
 }
 
 #statusBars {
-  position: absolute; bottom: 76px; left: 50%;
+  position: absolute; bottom: 104px; left: 50%;
   transform: translateX(-50%);
-  width: max-content; /* ten hearts stay on one line in a narrow window */
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: max-content;
+  display: flex; gap: 10px; align-items: center;
 }
-
-#hearts, #hunger, #oxygen {
-  display: flex; gap: 3px; font-size: 16px;
+.stat-bar {
+  display: flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 12px;
+  background: rgba(14, 24, 36, 0.7); font-size: 11px; font-weight: bold; color: #dcefff;
 }
-
-.heart-icon, .hunger-icon, .bubble-icon {
-  width: 16px; height: 16px; display: inline-block; text-align: center; line-height: 16px;
-}
+.stat-bar.hidden { display: none; }
+.stat-track { width: 96px; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.16); overflow: hidden; }
+.stat-track i { display: block; height: 100%; width: 100%; border-radius: 4px; transition: width 0.25s; }
+.stat-value { min-width: 16px; text-align: right; }
+#healthBar i { background: #ff5d6c; }
+#energyBar i { background: #ffb43a; }
+#airBar i { background: #49b8ff; }
+.stat-bar.low { animation: statLow 1s ease-in-out infinite alternate; }
+@keyframes statLow { to { background: rgba(120, 20, 30, 0.85); } }
+@media (max-width: 560px) { .stat-label { display: none; } .stat-track { width: 70px; } }
 
 #targetBlockInfo {
   position: absolute; top: 8px; right: 12px;
@@ -177,13 +183,21 @@ canvas { display: block; }
 }
 #goalCard.hidden, #mpPlayersRow.hidden { display: none; }
 
+#worldMap { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; z-index: 30; pointer-events: none; font-size: 13px; color: #fff; }
+#worldMap canvas { width: min(560px, 86vmin); height: min(560px, 86vmin); border: 3px solid rgba(255,255,255,0.7); border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,0.5); }
+#worldMap div { background: rgba(0,0,0,0.6); padding: 4px 10px; border-radius: 10px; }
+#worldMap.hidden { display: none; }
+#photoFlash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 40; }
+#photoFlash.flash { animation: photoFlash 0.45s ease-out; }
+@keyframes photoFlash { from { opacity: 0.85; } to { opacity: 0; } }
+
 #compass { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
 .compass-item { display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 14px; background: rgba(0,0,0,0.45); font-size: 13px; }
 .compass-item.hidden { display: none; }
 @media (max-width: 760px) { #compass { left: auto; right: 8px; transform: none; flex-direction: column; align-items: flex-end; } }
 .compass-item .arrow { display: inline-block; font-size: 16px; font-weight: bold; color: #ffe066; }
 #itemName {
-  position: absolute; bottom: 130px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+  position: absolute; bottom: 134px; left: 50%; transform: translateX(-50%); white-space: nowrap;
   font-size: 15px; font-weight: bold; opacity: 0; transition: opacity 0.4s;
 }
 #itemName.show { opacity: 1; }
@@ -199,6 +213,14 @@ canvas { display: block; }
 }
 #hud:has(#mpPlayersRow:not(.hidden)) #goalCard { top: 44px; }
 #hud.debug #goalCard { top: 140px; }
+#orderCard {
+  position: absolute; top: 44px; right: 12px; max-width: 280px;
+  padding: 8px 12px; border-radius: 10px; background: rgba(14, 24, 36, 0.72);
+  border-left: 3px solid #4fe3c1; font-size: 12px; line-height: 1.5; color: #dcefff;
+}
+#orderCard.hidden { display: none; }
+.order-title { font-size: 13px; font-weight: bold; color: #4fe3c1; }
+.order-how { opacity: 0.65; font-size: 11px; }
 .goal-count { opacity: 0.65; font-size: 11px; }
 #goalHide { float: right; background: none; border: 0; color: #fff; opacity: 0.6; cursor: pointer; pointer-events: auto; }
 .goal-text { font-size: 14px; font-weight: bold; color: #ffe066; }
@@ -221,10 +243,7 @@ canvas { display: block; }
 }
 
 #hotbar {
-  display: flex; gap: 4px; padding: 5px;
-  background: rgba(0,0,0,0.65); border-radius: 8px;
-  border: 2px solid rgba(255,255,255,0.2);
-  backdrop-filter: blur(6px);
+  display: flex; gap: 6px; align-items: flex-end; padding-top: 4px;
 }
 
 .hotbar-slot, .item-slot {
@@ -242,6 +261,17 @@ canvas { display: block; }
   background: rgba(255,224,102,0.2);
   box-shadow: 0 0 10px rgba(255,224,102,0.3);
 }
+
+/* The tool belt: round slots in a gentle arc. */
+#hotbar .hotbar-slot { border-radius: 50%; background: rgba(14, 24, 36, 0.72); border-color: rgba(125, 205, 255, 0.35); }
+#hotbar .hotbar-slot.active { border-color: #4fe3c1; background: rgba(79, 227, 193, 0.24); box-shadow: 0 0 12px rgba(79, 227, 193, 0.55); transform: scale(1.14); }
+#hotbar .hotbar-slot:nth-child(2), #hotbar .hotbar-slot:nth-child(8) { margin-bottom: 7px; }
+#hotbar .hotbar-slot:nth-child(3), #hotbar .hotbar-slot:nth-child(7) { margin-bottom: 12px; }
+#hotbar .hotbar-slot:nth-child(4), #hotbar .hotbar-slot:nth-child(6) { margin-bottom: 15px; }
+#hotbar .hotbar-slot:nth-child(5) { margin-bottom: 16px; }
+#hotbar .block-icon { width: 28px; height: 28px; border-radius: 6px; }
+#hotbar .slot-num { top: 1px; right: 0; left: 0; text-align: center; font-size: 9px; }
+#hotbar .item-count { right: 7px; }
 
 .item-slot:hover {
   background: rgba(255,255,255,0.18);
